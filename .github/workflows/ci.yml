@@ -1,0 +1,23 @@
+name: Validate gateway
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  config:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check Compose configuration
+        run: python3 -m unittest discover -s tests
+      - name: Check deploy script
+        run: bash -n deploy.sh
+      - name: Validate Caddy configuration
+        run: |
+          docker run --rm --network none \
+            --mount "type=bind,src=$PWD/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
+            caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile

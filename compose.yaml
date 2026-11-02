@@ -1,0 +1,33 @@
+name: vps-infra
+
+services:
+  caddy:
+    image: caddy:2
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /srv/pixle/puzzles/public:/srv/pixle/puzzles/public:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      proxy:
+        ipv4_address: 172.30.0.2
+    restart: unless-stopped
+
+networks:
+  proxy:
+    external: true
+    name: deploy_proxy
+
+volumes:
+  caddy_data:
+    external: true
+    name: deploy_caddy_data
+  caddy_config:
+    external: true
+    name: deploy_caddy_config

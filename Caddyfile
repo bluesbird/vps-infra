@@ -1,0 +1,23 @@
+mnemo-hub.duckdns.org {
+	encode zstd gzip
+	reverse_proxy ui:80 {
+		header_up X-Real-IP {http.request.remote.host}
+	}
+}
+
+pixle.duckdns.org {
+	encode zstd gzip
+
+	handle /api/* {
+		reverse_proxy host.docker.internal:18000
+	}
+
+	handle_path /puzzles/* {
+		root * /srv/pixle/puzzles/public
+		file_server
+	}
+
+	handle {
+		reverse_proxy host.docker.internal:18080
+	}
+}

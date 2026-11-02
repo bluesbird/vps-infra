@@ -1,0 +1,11 @@
+.idea/
+*.iml
+.env
+__pycache__/
+.pytest_cache/
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr

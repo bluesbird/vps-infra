@@ -1,11 +1,13 @@
 # VPS gateway
 
-Caddy routes HTTPS traffic to Mnemo and Pixle. This stack owns ports 80/443
-and TLS certificate storage. It does not build, start, or update either app.
+Caddy routes HTTPS traffic to Mnemo, Pixle, and the static Bluesbird website.
+This stack owns ports 80/443 and TLS certificate storage. It does not build,
+start, or update the applications or website.
 
 | Route | Destination |
 | --- | --- |
 | `mnemo-hub.duckdns.org` | Mnemo UI on `deploy_proxy`, port 80 |
+| `bluesbird.duckdns.org` | Static files in `/srv/bluesbird/website` |
 | `pixle.duckdns.org/api/*` | Pixle API on host port 18000 |
 | `pixle.duckdns.org/puzzles/*` | `/srv/pixle/puzzles/public`, with `/puzzles/` stripped |
 | Other Pixle paths | Pixle frontend on host port 18080 |
@@ -23,10 +25,16 @@ bash deploy.sh
 Until a Git remote is configured, copy the changed files into that directory
 and run `bash deploy.sh`. Never copy private keys or certificate data into Git.
 
-The script validates the configuration, starts only Caddy, and checks both
-applications over HTTPS. Both apps must already be running. A failed check
-returns a nonzero exit status; inspect `docker compose logs --tail 100 caddy`.
-There is no automatic rollback.
+Before running the gateway deployment, publish the static
+[`bluesbird-website`](https://github.com/bluesbird/bluesbird-website) files to
+`/srv/bluesbird/website` as described in that repository's README. The
+deployment script rejects a missing `index.html`.
+
+The script validates the configuration, starts only Caddy, and checks Mnemo,
+Pixle, and all Bluesbird legal pages over HTTPS. Both apps must already be
+running and the website must be published. A failed check returns a nonzero
+exit status; inspect `docker compose logs --tail 100 caddy`. There is no
+automatic rollback.
 
 Mnemo joins the external `deploy_proxy` network. Caddy uses `172.30.0.2`;
 Mnemo's Nginx trusts only that address for client-IP forwarding. Dynamic
@@ -47,11 +55,12 @@ by Mnemo. Do not remove `deploy_caddy_data`, `deploy_caddy_config`, or
 
 ## First setup on another host
 
-Install Docker Compose and curl, point both domains to the host, and permit
-inbound ports 80/443. Create `/srv/pixle/puzzles/public` with ownership for the
-Pixle deployment user. Run `bash deploy.sh` once to create the network and
-volumes, then deploy the apps and run it again to pass the HTTPS checks.
-Do not run a second gateway on ports 80/443.
+Install Docker Compose and curl, point all three domains to the host, and
+permit inbound ports 80/443. Create `/srv/pixle/puzzles/public` with ownership
+for the Pixle deployment user and publish the Bluesbird site to
+`/srv/bluesbird/website`. Run `bash deploy.sh` once to create the network and
+volumes, then deploy the apps and run it again to pass the HTTPS checks. Do not
+run a second gateway on ports 80/443.
 
 ## Checks
 

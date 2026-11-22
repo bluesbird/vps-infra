@@ -17,6 +17,10 @@ if [ ! -d /srv/pixle/puzzles/public ]; then
   echo "Create /srv/pixle/puzzles/public and publish Pixle assets before deploying Caddy." >&2
   exit 1
 fi
+if [ ! -f /srv/bluesbird/website/index.html ]; then
+  echo "Publish the Bluesbird static website to /srv/bluesbird/website before deploying Caddy." >&2
+  exit 1
+fi
 asset=$(find /srv/pixle/puzzles/public -type f -name 'level-01.jpg' -print -quit)
 if [ -z "$asset" ]; then
   echo "No Pixle puzzle images found in /srv/pixle/puzzles/public." >&2
@@ -34,6 +38,11 @@ for url in \
   https://mnemo-hub.duckdns.org/ \
   https://mnemo-hub.duckdns.org/api/v1/notes \
   https://mnemo-hub.duckdns.org/rag-api/api/v1/health \
+  https://bluesbird.duckdns.org/ \
+  https://bluesbird.duckdns.org/en/privacy/ \
+  https://bluesbird.duckdns.org/de/datenschutz/ \
+  https://bluesbird.duckdns.org/en/imprint/ \
+  https://bluesbird.duckdns.org/de/impressum/ \
   https://pixle.duckdns.org/ \
   https://pixle.duckdns.org/api/health \
   "https://pixle.duckdns.org/puzzles/${asset#/srv/pixle/puzzles/public/}"; do

@@ -9,6 +9,7 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /srv/bluesbird/website:/srv/bluesbird/website:ro
       - /srv/pixle/puzzles/public:/srv/pixle/puzzles/public:ro
       - caddy_data:/data
       - caddy_config:/config

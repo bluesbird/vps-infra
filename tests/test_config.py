@@ -29,12 +29,17 @@ class GatewayConfigTests(unittest.TestCase):
         self.assertIn(address, ipaddress.ip_network("172.30.0.0/24"))
         self.assertNotIn(address, ipaddress.ip_network("172.30.0.128/25"))
         mounts = {mount["target"]: mount for mount in caddy["volumes"]}
+        website = mounts["/srv/bluesbird/website"]
+        self.assertEqual(website["source"], "/srv/bluesbird/website")
+        self.assertTrue(website["read_only"])
         assets = mounts["/srv/pixle/puzzles/public"]
         self.assertEqual(assets["source"], "/srv/pixle/puzzles/public")
         self.assertTrue(assets["read_only"])
 
-    def test_asset_route_strips_prefix(self):
+    def test_static_routes_are_configured(self):
         caddyfile = (ROOT / "Caddyfile").read_text()
+        self.assertIn("bluesbird.duckdns.org {", caddyfile)
+        self.assertIn("root * /srv/bluesbird/website", caddyfile)
         self.assertIn("handle_path /puzzles/*", caddyfile)
         self.assertIn("root * /srv/pixle/puzzles/public", caddyfile)
         self.assertNotIn("/opt/mnemo/", caddyfile)

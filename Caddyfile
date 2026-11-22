@@ -5,6 +5,12 @@ mnemo-hub.duckdns.org {
 	}
 }
 
+bluesbird.duckdns.org {
+	encode zstd gzip
+	root * /srv/bluesbird/website
+	file_server
+}
+
 pixle.duckdns.org {
 	encode zstd gzip
 

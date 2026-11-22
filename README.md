@@ -15,14 +15,15 @@ start, or update the applications or website.
 ## Deploy
 
 Pushes to `main` run `.github/workflows/deploy.yml`. The workflow validates the
-gateway configuration, connects to the VPS over SSH, updates
-`/home/mnemo-agent/vps-infra`, and runs `deploy.sh`. The website files themselves
-remain deployed from the `bluesbird-website` repository.
+gateway configuration, connects to the VPS over SSH, copies the reviewed
+configuration into `/home/mnemo-agent/vps-infra`, and runs `deploy.sh`. The
+website files themselves remain deployed from the `bluesbird-website`
+repository.
 
-For manual deployment, update the VPS checkout and run:
+For manual deployment, copy the changed `Caddyfile`, `compose.yaml`, and
+`deploy.sh` into `/home/mnemo-agent/vps-infra` and run:
 
 ```sh
-git pull --ff-only
 bash deploy.sh
 ```
 

@@ -33,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     steps:
+      - uses: actions/checkout@v4
       - name: Configure SSH
         env:
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
@@ -48,7 +49,11 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_SSH_USER }}
         run: |
+          rsync -av --no-delete \
+            -e 'ssh -o BatchMode=yes -o IdentitiesOnly=yes -i '"$HOME"'/.ssh/vps_deploy -p 22' \
+            Caddyfile compose.yaml deploy.sh README.md DEPLOYMENT.md \
+            "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes \
             -i "$HOME/.ssh/vps_deploy" -p 22 \
             "$VPS_USER@$VPS_HOST" \
-            'cd /home/mnemo-agent/vps-infra && git pull --ff-only && bash deploy.sh'
+            'cd /home/mnemo-agent/vps-infra && bash deploy.sh'

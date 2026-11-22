@@ -14,8 +14,12 @@ start, or update the applications or website.
 
 ## Deploy
 
-The VPS checkout is `/home/mnemo-agent/vps-infra`. After committing and pushing
-changes, update that checkout and run:
+Pushes to `main` run `.github/workflows/deploy.yml`. The workflow validates the
+gateway configuration, connects to the VPS over SSH, updates
+`/home/mnemo-agent/vps-infra`, and runs `deploy.sh`. The website files themselves
+remain deployed from the `bluesbird-website` repository.
+
+For manual deployment, update the VPS checkout and run:
 
 ```sh
 git pull --ff-only
@@ -35,6 +39,11 @@ Pixle, and all Bluesbird legal pages over HTTPS. Both apps must already be
 running and the website must be published. A failed check returns a nonzero
 exit status; inspect `docker compose logs --tail 100 caddy`. There is no
 automatic rollback.
+
+## Automatic deployment
+
+See [DEPLOYMENT.md](DEPLOYMENT.md) for VPS, SSH key, GitHub environment, secret,
+rollback, and troubleshooting setup. The workflow never copies secrets into Git.
 
 Mnemo joins the external `deploy_proxy` network. Caddy uses `172.30.0.2`;
 Mnemo's Nginx trusts only that address for client-IP forwarding. Dynamic

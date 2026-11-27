@@ -33,6 +33,8 @@ docker run --rm --network none \
   --mount "type=bind,src=$PWD/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
   caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 docker compose up -d
+# The copied Caddyfile is a new file; a restart makes Caddy mount and load it.
+docker compose restart caddy
 
 for url in \
   https://mnemo-hub.duckdns.org/ \

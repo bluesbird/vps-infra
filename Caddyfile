@@ -11,6 +11,11 @@ bluesbird.duckdns.org {
 	file_server
 }
 
+bluesbird-status.duckdns.org {
+	encode zstd gzip
+	reverse_proxy uptime-kuma:3001
+}
+
 pixle.duckdns.org {
 	encode zstd gzip
 

@@ -20,6 +20,14 @@ services:
         ipv4_address: 172.30.0.2
     restart: unless-stopped
 
+  uptime-kuma:
+    image: louislam/uptime-kuma:2
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - proxy
+    restart: unless-stopped
+
 networks:
   proxy:
     external: true
@@ -32,3 +40,4 @@ volumes:
   caddy_config:
     external: true
     name: deploy_caddy_config
+  uptime_kuma_data:

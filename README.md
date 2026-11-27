@@ -11,6 +11,7 @@ start, or update the applications or website.
 | `pixle.duckdns.org/api/*` | Pixle API on host port 18000 |
 | `pixle.duckdns.org/puzzles/*` | `/srv/pixle/puzzles/public`, with `/puzzles/` stripped |
 | Other Pixle paths | Pixle frontend on host port 18080 |
+| `bluesbird-status.duckdns.org` | Uptime Kuma on `deploy_proxy`, port 3001 |
 
 ## Deploy
 
@@ -80,3 +81,13 @@ python3 -m unittest discover -s tests
 
 The configuration checks require the Docker Compose CLI, but not a running
 Docker daemon. The CI workflow also validates the Caddyfile with Caddy.
+
+## Uptime monitoring
+
+Uptime Kuma runs next to Caddy at `https://bluesbird-status.duckdns.org` and
+checks the public URLs. Create the admin account right after the first deploy,
+before anyone else can, and turn on 2FA. Its data lives in the
+`vps-infra_uptime_kuma_data` volume.
+
+Because Kuma runs on the same VPS, it cannot report the VPS itself being down.
+An external free check on `https://mnemo-hub.duckdns.org/` covers that.

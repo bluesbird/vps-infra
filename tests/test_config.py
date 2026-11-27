@@ -17,7 +17,7 @@ class GatewayConfigTests(unittest.TestCase):
         )
         config = json.loads(result.stdout)
         self.assertEqual(config["name"], "vps-infra")
-        self.assertEqual(set(config["services"]), {"caddy"})
+        self.assertEqual(set(config["services"]), {"caddy", "uptime-kuma"})
         self.assertTrue(config["networks"]["proxy"]["external"])
         self.assertEqual(config["networks"]["proxy"]["name"], "deploy_proxy")
         for volume in ("caddy_data", "caddy_config"):
@@ -35,6 +35,17 @@ class GatewayConfigTests(unittest.TestCase):
         assets = mounts["/srv/pixle/puzzles/public"]
         self.assertEqual(assets["source"], "/srv/pixle/puzzles/public")
         self.assertTrue(assets["read_only"])
+
+    def test_uptime_kuma_is_only_reachable_through_caddy(self):
+        result = subprocess.run(
+            ["docker", "compose", "-f", str(ROOT / "compose.yaml"),
+             "config", "--format", "json"],
+            check=True, capture_output=True, text=True,
+        )
+        kuma = json.loads(result.stdout)["services"]["uptime-kuma"]
+        self.assertNotIn("ports", kuma)
+        self.assertIn("proxy", kuma["networks"])
+        self.assertIn("reverse_proxy uptime-kuma:3001", (ROOT / "Caddyfile").read_text())
 
     def test_static_routes_are_configured(self):
         caddyfile = (ROOT / "Caddyfile").read_text()

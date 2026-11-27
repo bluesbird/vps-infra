@@ -45,7 +45,8 @@ for url in \
   https://bluesbird.duckdns.org/de/impressum/ \
   https://pixle.duckdns.org/ \
   https://pixle.duckdns.org/api/health \
-  "https://pixle.duckdns.org/puzzles/${asset#/srv/pixle/puzzles/public/}"; do
+  "https://pixle.duckdns.org/puzzles/${asset#/srv/pixle/puzzles/public/}" \
+  https://bluesbird-status.duckdns.org/; do
   curl --fail --silent --show-error --output /dev/null \
     --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 "$url"
 done

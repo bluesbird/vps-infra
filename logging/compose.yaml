@@ -1,9 +1,11 @@
 name: vps-logging
 
-# Centralized logging: Alloy reads container logs through a read-only Docker API
-# proxy, Loki stores them, Grafana queries them. Nothing here is reachable from
-# the internet: Grafana listens on the VPS loopback interface only (use an SSH
-# tunnel), Loki and Alloy have no published ports.
+# Logging and monitoring.
+# Logs: Alloy reads container logs through a read-only Docker API proxy, Loki
+# stores them. Metrics: Prometheus scrapes node-exporter, two postgres-exporters
+# and the apps' metrics endpoints. Grafana shows both. Nothing here is reachable
+# from the internet: Grafana listens on the VPS loopback interface only (use an
+# SSH tunnel); no other service has a published port.
 
 x-defaults: &defaults
   restart: unless-stopped
@@ -107,6 +109,115 @@ services:
       retries: 3
       start_period: 20s
 
+  # --- Metrics -------------------------------------------------------------
+
+  prometheus:
+    <<: *defaults
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=2GB
+    volumes:
+      - ./prometheus:/etc/prometheus:ro
+      - prometheus_data:/prometheus
+    read_only: true
+    networks:
+      - metrics
+      # Scrapes the apps' metrics endpoints on their own networks.
+      - mnemo
+      - pixle
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Host CPU, memory and disk only. Runs as nobody with the host root mounted
+  # read-only; no host network or PID namespace.
+  node-exporter:
+    <<: *defaults
+    image: prom/node-exporter:v1.13.1
+    user: "65534:65534"
+    command:
+      - --path.rootfs=/host
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.filesystem
+      - --web.disable-exporter-metrics
+    volumes:
+      # Mounts created after start (rslave) are not needed for these metrics.
+      - /:/host:ro
+    read_only: true
+    networks:
+      - metrics
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9100/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  # One exporter per database, on that app's network only. They log in as the
+  # read-only `monitoring` role (pg_monitor) that deploy.sh maintains, and only
+  # collect connections (stat_activity) and statement time (stat_database).
+  postgres-exporter-mnemo:
+    <<: *defaults
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    command: &postgres-exporter-flags
+      - --datasource.uri=db:5432/postgres?sslmode=disable
+      - --web.disable-exporter-metrics
+      - --no-collector.database
+      - --no-collector.locks
+      - --no-collector.replication
+      - --no-collector.replication_slots
+      - --no-collector.roles
+      - --no-collector.settings
+      - --no-collector.stat_archiver
+      - --no-collector.stat_bgwriter
+      - --no-collector.stat_progress_vacuum
+      - --no-collector.stat_replication
+      - --no-collector.stat_user_tables
+      - --no-collector.statio_user_tables
+      - --no-collector.wal
+    environment:
+      DATA_SOURCE_USER: monitoring
+      DATA_SOURCE_PASS: ${MNEMO_PG_MONITOR_PASSWORD:?Set MNEMO_PG_MONITOR_PASSWORD in logging/.env}
+    read_only: true
+    networks:
+      - metrics
+      - mnemo
+    mem_limit: 64m
+    healthcheck: &postgres-exporter-healthcheck
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9187/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  postgres-exporter-pixle:
+    <<: *defaults
+    image: prometheuscommunity/postgres-exporter:v0.21.1
+    command: *postgres-exporter-flags
+    environment:
+      DATA_SOURCE_USER: monitoring
+      DATA_SOURCE_PASS: ${PIXLE_PG_MONITOR_PASSWORD:?Set PIXLE_PG_MONITOR_PASSWORD in logging/.env}
+    read_only: true
+    networks:
+      - metrics
+      - pixle
+    mem_limit: 64m
+    healthcheck: *postgres-exporter-healthcheck
+
+  # --- UI ------------------------------------------------------------------
+
   grafana:
     <<: *defaults
     # 13.3.2 segfaults at startup on some x86_64 hosts (tested on WSL2).
@@ -133,9 +244,12 @@ services:
       - grafana_data:/var/lib/grafana
     networks:
       - loki
+      - metrics
       - grafana
     depends_on:
       loki:
+        condition: service_healthy
+      prometheus:
         condition: service_healthy
     mem_limit: 512m
     healthcheck:
@@ -151,10 +265,20 @@ networks:
     internal: true
   loki:
     internal: true
+  metrics:
+    internal: true
   # Grafana's only non-internal network, required for the loopback port.
   grafana:
+  # The apps' default networks, created by their own Compose projects.
+  mnemo:
+    external: true
+    name: deploy_default
+  pixle:
+    external: true
+    name: pixle_default
 
 volumes:
   loki_data:
   alloy_data:
+  prometheus_data:
   grafana_data:

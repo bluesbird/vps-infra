@@ -5,13 +5,15 @@ cd "$(dirname "$0")"
 docker info >/dev/null
 docker compose config --quiet
 
-# The logging stack's private settings stay on the VPS. Generate the Grafana
-# admin password on the first deployment.
-if [ ! -f logging/.env ]; then
-  (umask 077 && printf 'GRAFANA_ADMIN_PASSWORD=%s\n' \
-    "$(head -c 24 /dev/urandom | base64 | tr -d '/+=')" > logging/.env)
-  echo "Created logging/.env with a generated Grafana admin password."
-fi
+# The logging stack's private settings stay on the VPS. Generate missing
+# passwords once; existing values are kept.
+for key in GRAFANA_ADMIN_PASSWORD MNEMO_PG_MONITOR_PASSWORD PIXLE_PG_MONITOR_PASSWORD; do
+  if ! grep -q "^$key=" logging/.env 2>/dev/null; then
+    (umask 077 && printf '%s=%s\n' "$key" \
+      "$(head -c 24 /dev/urandom | base64 | tr -d '/+=')" >> logging/.env)
+    echo "Added a generated $key to logging/.env."
+  fi
+done
 logging=(docker compose -f logging/compose.yaml)
 "${logging[@]}" config --quiet
 
@@ -23,6 +25,14 @@ if [ "$network_config" != "172.30.0.0/24 172.30.0.128/25" ]; then
   echo "Unexpected deploy_proxy subnet or dynamic range; refusing to change the network." >&2
   exit 1
 fi
+# Prometheus and the PostgreSQL exporters join the apps' default networks. On a
+# new host this stops after deploy_proxy exists; deploy the apps, then rerun.
+for network in deploy_default pixle_default; do
+  if ! docker network inspect "$network" >/dev/null 2>&1; then
+    echo "Docker network $network is missing; deploy Mnemo and Pixle first." >&2
+    exit 1
+  fi
+done
 if [ ! -d /srv/pixle/puzzles/public ]; then
   echo "Create /srv/pixle/puzzles/public and publish Pixle assets before deploying Caddy." >&2
   exit 1
@@ -44,6 +54,8 @@ docker run --rm --network none \
   caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
 "${logging[@]}" run --rm --no-deps -T loki -config.file=/etc/loki/loki.yaml -verify-config
 "${logging[@]}" run --rm --no-deps -T alloy validate /etc/alloy/config.alloy
+"${logging[@]}" run --rm --no-deps -T --entrypoint promtool prometheus \
+  check config /etc/prometheus/prometheus.yml
 docker compose up -d
 # The copied Caddyfile is a new file; a restart makes Caddy mount and load it.
 docker compose restart caddy
@@ -65,13 +77,44 @@ for url in \
     --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 "$url"
 done
 
-# Logging stack, after the gateway so a logging failure never blocks it.
+# Read-only `monitoring` role (pg_monitor) for the PostgreSQL exporters. The
+# statements are idempotent and keep the password in sync with logging/.env.
+ensure_monitoring_role() {
+  local container=$1 key=$2 password
+  password=$(sed -n "s/^$key=//p" logging/.env)
+  if [ -z "$(docker ps --quiet --filter "name=^$container$")" ]; then
+    echo "Warning: $container is not running; its monitoring role was not updated." >&2
+    return 0
+  fi
+  docker exec -i "$container" sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres' <<SQL
+SET client_min_messages = warning;
+SELECT 'CREATE ROLE monitoring' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'monitoring')\gexec
+ALTER ROLE monitoring WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE CONNECTION LIMIT 3 PASSWORD '$password';
+GRANT pg_monitor TO monitoring;
+SQL
+}
+
+# Logging and monitoring stack, after the gateway so a failure here never
+# blocks it.
+ensure_monitoring_role deploy-db-1 MNEMO_PG_MONITOR_PASSWORD
+ensure_monitoring_role pixle-db-1 PIXLE_PG_MONITOR_PASSWORD
 "${logging[@]}" up -d
 # The copied configuration files are new files; a restart loads them.
-"${logging[@]}" restart loki alloy grafana
+"${logging[@]}" restart loki alloy prometheus grafana
 "${logging[@]}" up -d --wait --wait-timeout 180
-"${logging[@]}" exec -T grafana curl --fail --silent --show-error --output /dev/null \
-  --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 http://loki:3100/ready
+for url in http://loki:3100/ready http://prometheus:9090/-/ready; do
+  "${logging[@]}" exec -T grafana curl --fail --silent --show-error --output /dev/null \
+    --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 "$url"
+done
+# Wait for the first scrape round, then report targets that are down.
+sleep 35
+"${logging[@]}" exec -T grafana curl --fail --silent --show-error --max-time 10 \
+  'http://prometheus:9090/api/v1/targets?state=active' | python3 -c '
+import json, sys
+for target in json.load(sys.stdin)["data"]["activeTargets"]:
+    if target["health"] != "up":
+        print("Warning: metrics target", target["labels"]["job"], "is",
+              target["health"] + ":", target["lastError"] or "not scraped yet", file=sys.stderr)'
 apps=$("${logging[@]}" exec -T grafana curl --fail --silent --show-error --max-time 10 \
   http://loki:3100/loki/api/v1/label/app/values)
 for app in mnemo pixle gateway; do

@@ -92,20 +92,30 @@ before anyone else can, and turn on 2FA. Its data lives in the
 Because Kuma runs on the same VPS, it cannot report the VPS itself being down.
 An external free check on `https://mnemo-hub.duckdns.org/` covers that.
 
-## Centralized logging
+## Logging and monitoring
 
-`logging/` is a separate Compose project (`vps-logging`) with Grafana Loki,
-Grafana Alloy and Grafana. Alloy reads the container logs of Mnemo, Pixle and
-this gateway (Caddy, Uptime Kuma) from the Docker API through a read-only
-socket proxy. The apps themselves are unchanged, and Caddy keeps no visitor
-access logs. Logs are kept for 30 days. Grafana is not routed through Caddy; it listens on
-`127.0.0.1:3000` on the VPS and is reached through an SSH tunnel:
+`logging/` is a separate Compose project (`vps-logging`) for logs and metrics,
+shown in one Grafana:
+
+- **Logs:** Grafana Alloy reads the container logs of Mnemo, Pixle and this
+  gateway (Caddy, Uptime Kuma) from the Docker API through a read-only socket
+  proxy and stores them in Loki for 30 days. Caddy keeps no visitor access logs.
+- **Metrics:** Prometheus keeps 15 days of host CPU, memory and disk
+  (node-exporter); request rate, 5xx rate and p95 response time of Mnemo and
+  Pixle (Spring Boot Actuator, FastAPI instrumentator); and PostgreSQL
+  connections and time per transaction (postgres-exporter). Dashboards:
+  Overview, VPS, Mnemo, Pixle.
+
+Grafana is not routed through Caddy; it listens on `127.0.0.1:3000` on the VPS
+and is reached through an SSH tunnel:
 
 ```sh
 ssh -N -L 3000:127.0.0.1:3000 mnemo-agent@<vps-host>
 ```
 
-`deploy.sh` deploys the stack after the gateway checks pass. On the first
-deployment it generates the Grafana admin password in `logging/.env`, which
-stays on the VPS. See [logging/README.md](logging/README.md) for
-configuration, searching logs and operations.
+`deploy.sh` deploys the stack after the gateway checks pass. It generates the
+Grafana admin password and the database exporters' passwords in
+`logging/.env`, which stays on the VPS, and maintains a read-only `monitoring`
+role in both databases. The stack joins the Mnemo and Pixle networks, so deploy
+those apps first on a new host. See [logging/README.md](logging/README.md) for
+configuration, dashboards, queries and operations.

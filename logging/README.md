@@ -1,10 +1,17 @@
-# Centralized logging
+# Logging and monitoring
 
-Grafana Alloy reads the container logs of Mnemo, Pixle and the gateway from the
-Docker API and pushes them to Grafana Loki. Grafana is used to search them. The
-stack is a separate Compose project (`vps-logging`) next to the gateway. No
-application is changed: they keep writing to stdout/stderr and know nothing
-about Loki.
+One Compose project (`vps-logging`) next to the gateway collects the logs and
+metrics of the VPS, Mnemo, Pixle and the gateway. Grafana shows both.
+
+- **Logs:** Grafana Alloy reads the container logs from the Docker API and
+  pushes them to Grafana Loki. The apps keep writing to stdout/stderr and know
+  nothing about Loki.
+- **Metrics:** Prometheus scrapes node-exporter (host), one postgres-exporter
+  per database, and the apps' own metrics endpoints (Spring Boot Actuator,
+  FastAPI instrumentator).
+
+The directory is still called `logging/` and the project `vps-logging`; renaming
+them would orphan the existing data volumes.
 
 ```text
 App containers ──── stdout/stderr ──▶ Docker
@@ -13,7 +20,12 @@ App containers ──── stdout/stderr ──▶ Docker
                                         │ internal network docker-api
                                       Alloy          discovery, parsing, labels
                                         │ internal network loki
-                                      Loki  ◀──────  Grafana ◀── 127.0.0.1:3000 ◀── SSH tunnel
+                                      Loki  ◀──┐
+                                               ├──  Grafana ◀── 127.0.0.1:3000 ◀── SSH tunnel
+                                Prometheus  ◀──┘
+                                 │  │  │  internal network metrics + the apps' networks
+          node-exporter ◀────────┘  │  └────────▶ app metrics endpoints (unpublished ports)
+                                    └──▶ postgres-exporter-mnemo / -pixle ──▶ db (role `monitoring`)
 ```
 
 | Service | Image | Purpose |
@@ -21,13 +33,17 @@ App containers ──── stdout/stderr ──▶ Docker
 | `docker-socket-proxy` | `tecnativa/docker-socket-proxy` | Read-only Docker API for Alloy; every non-GET request and all other API sections are refused |
 | `alloy` | `grafana/alloy` | Discovers the app containers, tails their logs, parses levels and pushes to Loki |
 | `loki` | `grafana/loki` | Stores logs on the filesystem with 30-day retention |
-| `grafana` | `grafana/grafana` | UI with a provisioned Loki datasource and a "Logs" dashboard |
+| `prometheus` | `prom/prometheus` | Scrapes metrics every 30 s and keeps them for 15 days (at most 2 GB) |
+| `node-exporter` | `prom/node-exporter` | Host CPU, memory and filesystems only |
+| `postgres-exporter-mnemo`, `postgres-exporter-pixle` | `prometheuscommunity/postgres-exporter` | Connections and statement time of each database |
+| `grafana` | `grafana/grafana` | UI with provisioned Loki and Prometheus datasources and dashboards |
 
-None of them is reachable from the internet. Loki and Alloy have no published
-ports, and their networks are `internal` (they have no route out). Grafana
-listens on the VPS loopback interface only.
+None of them is reachable from the internet. Only Grafana has a published
+port, on the VPS loopback interface. The stack's own networks are `internal`
+(no route out); Prometheus and the PostgreSQL exporters also join the apps'
+default networks to reach their targets.
 
-## What is collected
+## What is collected: logs
 
 Every container of three Compose projects, selected by their Docker label
 `com.docker.compose.project`:
@@ -82,36 +98,104 @@ container (the Mnemo UI's `wget` probe of `/`, and the `/api/v1/health` and
 older than seven days, which Loki would reject anyway. Health checks from
 outside the container, such as Uptime Kuma's or the deploy script's, are kept.
 
+## What is collected: metrics
+
+| Area | Metric | Source |
+| --- | --- | --- |
+| VPS | CPU, memory, disk usage | node-exporter (`cpu`, `meminfo`, `filesystem` collectors only) |
+| Mnemo, Pixle | Request rate, error rate (5xx), p95 response time | The apps' framework integrations, see below |
+| Mnemo, Pixle | PostgreSQL active connections | postgres-exporter, `pg_stat_activity` |
+| Mnemo, Pixle | PostgreSQL time per transaction | postgres-exporter, `pg_stat_database` |
+
+Prometheus labels every target with `app` and `service`, the same values the
+logs use. Scrape targets are listed in `prometheus/prometheus.yml`:
+
+| Job | Target | Endpoint |
+| --- | --- | --- |
+| `node` | `node-exporter:9100` | `/metrics` |
+| `mnemo-knowledge-service` | `deploy-knowledge-service-1:8080` | `/actuator/prometheus` (Spring Boot Actuator, Micrometer) |
+| `mnemo-rag-service` | `deploy-rag-service-1:9000` | `/metrics` (prometheus-fastapi-instrumentator) |
+| `pixle-api` | `pixle-api-1:9000` | `/metrics` (prometheus-fastapi-instrumentator) |
+| `postgres` | `postgres-exporter-mnemo:9187`, `postgres-exporter-pixle:9187` | `/metrics` |
+
+**App integrations.** These live in the app repositories and deploy with them:
+
+- Mnemo Knowledge service: `spring-boot-starter-actuator` and
+  `micrometer-registry-prometheus`; only `health` and `prometheus` are exposed.
+  nginx only proxies `/api/`, so `/actuator` is not public.
+- Mnemo RAG service and Pixle API: `prometheus-fastapi-instrumentator`,
+  enabled by `RAG_METRICS_PORT` / `METRICS_PORT` (both 9000 in the deployment
+  Compose files). Metrics are served on that separate port, which is not
+  published, because the app ports are reachable through nginx or the host.
+  Health endpoints are not counted. Unknown paths are grouped as
+  `handler="none"`, so scanners cannot create new series.
+- All three use the same latency buckets (10 ms … 30 s). That is why one query
+  can compute an app's p95 across Spring and FastAPI services.
+
+**Databases.** Each exporter logs in to its database's `postgres` database as
+the role `monitoring`, a member of `pg_monitor` without write access.
+`deploy.sh` creates the role and sets its password from `logging/.env` on
+every deployment, using `docker exec` with the database container's own
+superuser. Only the `stat_activity` and `stat_database` collectors run.
+
+"Time per transaction" is `active_time / (xact_commit + xact_rollback)` of
+the app's databases: the average time PostgreSQL spends executing statements
+per transaction. It needs no extension or database restart. It is an
+approximation: opening a connection also counts as transactions, which matters
+little because both apps use connection pools. It is an average, not a p95;
+per-query percentiles would need `pg_stat_statements`.
+
+**Dashboards** (folder **VPS**, tag `metrics`, linked to each other):
+
+| Dashboard | Content |
+| --- | --- |
+| Overview | VPS CPU/memory/disk, failed scrape targets, and per app: requests, error rate, p95, DB active connections, DB time per transaction |
+| VPS | CPU (with iowait), memory, disk usage per filesystem |
+| Mnemo | The app metrics in total and per service, p95 per endpoint, DB connections by state, DB time per transaction |
+| Pixle | The same for the Pixle API |
+
+The error rate shows 0 % while there are no 5xx responses, and no data while
+there is no traffic at all.
+
 ## Deploy
 
 `deploy.sh` deploys this stack after the gateway and its HTTPS checks pass, so
-a logging problem never blocks the gateway. The GitHub workflow copies the
+a problem here never blocks the gateway. The GitHub workflow copies the
 `logging/` directory with the rest of the configuration. On every deployment
 the script:
 
-1. On the first deployment, creates `logging/.env` with a random Grafana admin
-   password (mode 600). This file never leaves the VPS. Later deployments keep
-   it.
-2. Validates the Compose file, the Loki configuration
-   (`loki -verify-config`) and the Alloy configuration (`alloy validate`).
-   It uses the images pinned in `compose.yaml`.
-3. Starts the stack and restarts Loki, Alloy and Grafana. The copied
-   configuration files are new files, so the restart makes the containers load
-   them.
-4. Waits until all four healthchecks pass and Grafana can reach Loki. For each
-   app without logs in Loki from the last six hours, the script prints a
-   warning without failing.
+1. Adds missing passwords to `logging/.env` (mode 600): the Grafana admin
+   password and one password per database exporter. Existing values are kept.
+   This file never leaves the VPS.
+2. Checks that the networks `deploy_default` and `pixle_default` exist; they
+   are created by the Mnemo and Pixle deployments.
+3. Validates the Compose file, the Loki configuration (`loki -verify-config`),
+   the Alloy configuration (`alloy validate`) and the Prometheus configuration
+   (`promtool check config`), using the images pinned in `compose.yaml`.
+4. Creates or updates the `monitoring` role in `deploy-db-1` and `pixle-db-1`.
+   A database that is not running is skipped with a warning.
+5. Starts the stack and restarts Loki, Alloy, Prometheus and Grafana. The
+   copied configuration files are new files, so the restart makes the
+   containers load them.
+6. Waits until all healthchecks pass and Grafana can reach Loki and
+   Prometheus. Then it prints a warning, without failing, for each Prometheus
+   target that is down and each app without logs from the last six hours.
+
+The app metrics endpoints arrive with the next Mnemo and Pixle deployments.
+Until then their targets are reported as down; the host and database metrics
+work right away.
 
 For a manual deployment, copy the repository files to
 `/home/mnemo-agent/vps-infra` and run `bash deploy.sh` (see the
-[main README](../README.md)). To manage only the logging stack, run these
-from `/home/mnemo-agent/vps-infra/logging`:
+[main README](../README.md)). To manage only this stack, run these from
+`/home/mnemo-agent/vps-infra/logging`:
 
 ```sh
-docker compose up -d --wait   # start or update
-docker compose ps             # status and health
-docker compose logs --tail 100 alloy loki
-docker compose restart alloy  # reload a changed config.alloy
+docker compose up -d --wait        # start or update
+docker compose ps                  # status and health
+docker compose logs --tail 100 alloy loki prometheus
+docker compose restart alloy       # reload a changed config.alloy
+docker compose restart prometheus  # reload a changed prometheus.yml
 ```
 
 ## Configuration
@@ -119,10 +203,11 @@ docker compose restart alloy  # reload a changed config.alloy
 | File | Content |
 | --- | --- |
 | `compose.yaml` | Services, pinned image versions, networks, volumes, memory limits |
-| `alloy/config.alloy` | Container selection, parsing, labels |
-| `loki/loki.yaml` | Storage, retention, ingestion limits |
-| `grafana/provisioning/` | Loki datasource (`uid: loki`) and dashboard provider |
-| `grafana/dashboards/` | The "Logs" dashboard (read-only in the UI) |
+| `alloy/config.alloy` | Log collection: container selection, parsing, labels |
+| `loki/loki.yaml` | Log storage, retention, ingestion limits |
+| `prometheus/prometheus.yml` | Scrape targets and interval |
+| `grafana/provisioning/` | Loki (`uid: loki`) and Prometheus (`uid: prometheus`) datasources, dashboard provider |
+| `grafana/dashboards/` | Logs, Overview, VPS, Mnemo and Pixle dashboards (read-only in the UI) |
 | `logging/.env` on the VPS only | Private settings, see below |
 
 Variables in `logging/.env`:
@@ -130,10 +215,16 @@ Variables in `logging/.env`:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GRAFANA_ADMIN_PASSWORD` | generated | Initial password of the Grafana `admin` user |
+| `MNEMO_PG_MONITOR_PASSWORD` | generated | Password of the `monitoring` role in Mnemo's database |
+| `PIXLE_PG_MONITOR_PASSWORD` | generated | Password of the `monitoring` role in Pixle's database |
 | `MNEMO_COMPOSE_PROJECT` | `deploy` | Compose project collected as `app="mnemo"` |
 | `PIXLE_COMPOSE_PROJECT` | `pixle` | Compose project collected as `app="pixle"` |
 | `GATEWAY_COMPOSE_PROJECT` | `vps-infra` | Compose project collected as `app="gateway"` |
 | `LOG_ENVIRONMENT` | `production` | Value of the `environment` label |
+
+The Prometheus targets use the apps' container names (`deploy-…-1`,
+`pixle-…-1`) and the exporters connect to the service `db`. Update
+`prometheus/prometheus.yml` if a Compose project is renamed.
 
 Grafana stores the admin password in its database on first start. Changing
 `GRAFANA_ADMIN_PASSWORD` later has no effect; reset it instead:
@@ -144,17 +235,22 @@ docker compose exec grafana grafana cli admin reset-admin-password '<new passwor
 
 **Retention.** Loki keeps logs for 30 days (`retention_period: 720h`). The
 compactor deletes older data every 10 minutes, with a 2-hour delay. To change
-retention, edit `retention_period` and `max_query_lookback` together.
+it, edit `retention_period` and `max_query_lookback` together. Prometheus keeps
+metrics for 15 days or 2 GB, whichever is reached first (flags in
+`compose.yaml`).
 
 **Storage.** Data lives in named volumes: `vps-logging_loki_data` (logs),
 `vps-logging_alloy_data` (read positions, so a restart neither loses nor
-re-sends logs) and `vps-logging_grafana_data` (users, preferences). Check the
-size with `docker system df -v | grep vps-logging`. `docker compose down`
-keeps them; only `down --volumes` deletes the stored logs.
+re-sends logs), `vps-logging_prometheus_data` (metrics) and
+`vps-logging_grafana_data` (users, preferences). Check the size with
+`docker system df -v | grep vps-logging`. `docker compose down` keeps them;
+only `down --volumes` deletes the stored data.
 
-**Resources.** Memory limits are 1 GiB for Loki, 512 MiB for Grafana, 256 MiB
-for Alloy and 64 MiB for the proxy. The stack's own container logs are capped
-at 3 × 10 MB each.
+**Resources.** Memory limits are 1 GiB for Loki, 512 MiB each for Prometheus
+and Grafana, 256 MiB for Alloy and 64 MiB each for the proxy and the three
+exporters. Prometheus scrapes every 30 seconds, and the exporters run only the
+collectors the dashboards need. The stack's own container logs are capped at
+3 × 10 MB each.
 
 ## Access Grafana
 
@@ -215,14 +311,44 @@ Within a query, `| json` turns JSON keys into fields, with dots replaced by
 underscores (`log.logger` becomes `log_logger`). Adding
 `| line_format "{{.message}}"` after it shows only the message.
 
+## Explore metrics
+
+Start with **Dashboards → VPS → Overview**; its links lead to the VPS, Mnemo
+and Pixle dashboards. For your own queries use **Explore** with the
+datasource *Prometheus*:
+
+```promql
+# Requests per second of one service
+sum(rate(http_server_requests_seconds_count{service="knowledge-service", uri!~"/actuator.*"}[5m]))
+sum(rate(http_requests_total{app="pixle"}[5m]))
+
+# Slowest endpoints of the RAG service (p95)
+histogram_quantile(0.95, sum by (le, handler) (rate(http_request_duration_seconds_bucket{service="rag-service"}[5m])))
+
+# Connections per database and state
+sum by (app, datname, state) (pg_stat_activity_count{datname!~"postgres|template.*"})
+
+# Which targets are down
+up == 0
+```
+
+Spring labels the endpoint `uri` and the status as a number (`500`); the
+FastAPI instrumentator uses `handler` and status classes (`5xx`).
+
 ## Security notes
 
 - Alloy never sees the Docker socket. The proxy mounts it read-only and only
   allows `GET` on container and network endpoints, so a compromised Alloy
   cannot start, stop or exec into containers.
 - Every container runs with `no-new-privileges` and all Linux capabilities
-  dropped. Loki, Alloy and the proxy have read-only root filesystems. Loki,
-  Alloy and Grafana run as non-root users.
+  dropped, and all but Grafana have read-only root filesystems. Everything
+  except the socket proxy runs as a non-root user.
+- node-exporter sees the host's root filesystem read-only, as user `nobody`,
+  without the host's network or process namespace.
+- The database exporters use a role that can read statistics but not change
+  data. Its passwords are generated per VPS and stay in `logging/.env`.
+- The app metrics endpoints are not published and not proxied by nginx or
+  Caddy. Prometheus reaches them over the apps' internal networks.
 - Grafana has no Caddy route. Keep it that way, or put authentication in front
   of it before exposing it: logs can contain note titles, questions and
   client IPs.
@@ -243,14 +369,24 @@ underscores (`log.logger` becomes `log_logger`). Adding
   its unread lines.
 - The first start backfills at most seven days of each container's Docker log.
 - This stack does not change the Docker log rotation of the app containers.
+- Metrics of a request are recorded when it finishes, and counters restart at
+  zero when an app restarts (`rate()` handles that).
+- The stack needs the Mnemo and Pixle networks; deploy both apps first on a new
+  host.
+- No alerting is configured.
 
 ## Adding another application
 
-Copy one `discovery.docker` / `loki.source.docker` pair in
+**Logs:** copy one `discovery.docker` / `loki.source.docker` pair in
 `alloy/config.alloy`, give it the application's Compose project filter and its
 own `app` label, and forward it to `loki.process.apps.receiver`. Add the
-project variable to `compose.yaml`, the app to the check at the end of
+project variable to `compose.yaml`, the app to the log check at the end of
 `deploy.sh`, and a parsing stage if its log format is new. Keep existing
 component names unchanged: Alloy stores read positions per component, and a
-renamed component reads its containers' logs from the start again. Neither the
-application nor Loki needs any change.
+renamed component reads its containers' logs from the start again.
+
+**Metrics:** enable its framework's Prometheus integration on an unpublished
+port, add its network to the `prometheus` service and a scrape job with `app`
+and `service` labels to `prometheus/prometheus.yml`. For its database, add an
+exporter like `postgres-exporter-pixle` and an `ensure_monitoring_role` call in
+`deploy.sh`.

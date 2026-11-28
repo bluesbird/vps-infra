@@ -23,15 +23,24 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,src=$PWD/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
             caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      - name: Validate logging configuration
+      - name: Validate logging and monitoring configuration
         env:
           GRAFANA_ADMIN_PASSWORD: compose-validation-only
+          MNEMO_PG_MONITOR_PASSWORD: compose-validation-only
+          PIXLE_PG_MONITOR_PASSWORD: compose-validation-only
         run: |
+          # Prometheus joins the apps' networks, which exist on the VPS.
+          docker network create deploy_default
+          docker network create pixle_default
           docker compose -f logging/compose.yaml run --rm --no-deps -T loki \
             -config.file=/etc/loki/loki.yaml -verify-config
           docker compose -f logging/compose.yaml run --rm --no-deps -T alloy \
             validate /etc/alloy/config.alloy
-          python3 -m json.tool logging/grafana/dashboards/logs.json >/dev/null
+          docker compose -f logging/compose.yaml run --rm --no-deps -T \
+            --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
+          for dashboard in logging/grafana/dashboards/*.json; do
+            python3 -m json.tool "$dashboard" >/dev/null
+          done
 
   deploy:
     name: Deploy to VPS

@@ -13,7 +13,9 @@ LOGGING = ROOT / "logging"
 
 def logging_config():
     environment = os.environ.copy()
-    environment["GRAFANA_ADMIN_PASSWORD"] = "compose-validation-only"
+    for name in ("GRAFANA_ADMIN_PASSWORD", "MNEMO_PG_MONITOR_PASSWORD",
+                 "PIXLE_PG_MONITOR_PASSWORD"):
+        environment[name] = "compose-validation-only"
     for name in ("MNEMO_COMPOSE_PROJECT", "PIXLE_COMPOSE_PROJECT",
                  "GATEWAY_COMPOSE_PROJECT", "LOG_ENVIRONMENT"):
         environment.pop(name, None)
@@ -77,8 +79,10 @@ class LoggingStackTests(unittest.TestCase):
     def test_logging_is_a_separate_project_with_pinned_images(self):
         config = logging_config()
         self.assertEqual(config["name"], "vps-logging")
-        self.assertEqual(set(config["services"]),
-                         {"docker-socket-proxy", "loki", "alloy", "grafana"})
+        self.assertEqual(set(config["services"]), {
+            "docker-socket-proxy", "loki", "alloy", "grafana", "prometheus",
+            "node-exporter", "postgres-exporter-mnemo", "postgres-exporter-pixle",
+        })
         for name, service in config["services"].items():
             self.assertEqual(service["restart"], "unless-stopped", name)
             self.assertIn("healthcheck", service, name)
@@ -94,8 +98,8 @@ class LoggingStackTests(unittest.TestCase):
         ports = config["services"]["grafana"]["ports"]
         self.assertEqual([(p["host_ip"], p["target"]) for p in ports],
                          [("127.0.0.1", 3000)])
-        self.assertTrue(config["networks"]["docker-api"]["internal"])
-        self.assertTrue(config["networks"]["loki"]["internal"])
+        for network in ("docker-api", "loki", "metrics"):
+            self.assertTrue(config["networks"][network]["internal"], network)
         self.assertEqual(set(config["services"]["loki"]["networks"]), {"loki"})
         self.assertNotIn("grafana", (ROOT / "Caddyfile").read_text())
 
@@ -116,10 +120,54 @@ class LoggingStackTests(unittest.TestCase):
         self.assertEqual(set(config["services"]["docker-socket-proxy"]["networks"]),
                          {"docker-api"})
 
+    def test_metrics_collectors_are_isolated_and_least_privileged(self):
+        config = logging_config()
+        services = config["services"]
+        self.assertEqual(config["networks"]["mnemo"]["name"], "deploy_default")
+        self.assertEqual(config["networks"]["pixle"]["name"], "pixle_default")
+        for network in ("mnemo", "pixle"):
+            self.assertTrue(config["networks"][network]["external"])
+        self.assertEqual(set(services["prometheus"]["networks"]), {"metrics", "mnemo", "pixle"})
+        self.assertIn("metrics", services["grafana"]["networks"])
+
+        node = services["node-exporter"]
+        self.assertEqual(node["user"], "65534:65534")
+        self.assertNotIn("network_mode", node)
+        self.assertNotIn("pid", node)
+        self.assertEqual([(v["source"], v["read_only"]) for v in node["volumes"]], [("/", True)])
+        self.assertEqual(set(node["networks"]), {"metrics"})
+
+        for app in ("mnemo", "pixle"):
+            exporter = services[f"postgres-exporter-{app}"]
+            self.assertEqual(set(exporter["networks"]), {"metrics", app})
+            self.assertEqual(exporter["environment"]["DATA_SOURCE_USER"], "monitoring")
+            self.assertEqual(exporter["environment"]["DATA_SOURCE_PASS"],
+                             "compose-validation-only")
+            self.assertIn("--datasource.uri=db:5432/postgres?sslmode=disable",
+                          exporter["command"])
+        deploy = (ROOT / "deploy.sh").read_text()
+        self.assertIn("GRANT pg_monitor TO monitoring;", deploy)
+        self.assertIn("NOSUPERUSER NOCREATEDB NOCREATEROLE", deploy)
+
+    def test_prometheus_scrapes_every_app_and_exporter(self):
+        prometheus = (LOGGING / "prometheus" / "prometheus.yml").read_text()
+        targets = re.findall(r'targets: \["([^"]+)"\]', prometheus)
+        self.assertEqual(targets, [
+            "node-exporter:9100", "deploy-knowledge-service-1:8080", "deploy-rag-service-1:9000",
+            "pixle-api-1:9000", "postgres-exporter-mnemo:9187", "postgres-exporter-pixle:9187",
+        ])
+        self.assertIn("metrics_path: /actuator/prometheus", prometheus)
+        for dashboard in ("overview", "vps", "mnemo", "pixle"):
+            content = json.loads((LOGGING / "grafana" / "dashboards"
+                                  / f"{dashboard}.json").read_text())
+            self.assertEqual(content["tags"], ["metrics"])
+            for panel in content["panels"]:
+                self.assertEqual(panel["datasource"]["uid"], "prometheus", panel["title"])
+
     def test_data_is_persistent(self):
         config = logging_config()
         expected = {"loki": "/loki", "alloy": "/var/lib/alloy/data",
-                    "grafana": "/var/lib/grafana"}
+                    "prometheus": "/prometheus", "grafana": "/var/lib/grafana"}
         for name, target in expected.items():
             mounts = {v["target"]: v for v in config["services"][name]["volumes"]}
             self.assertEqual(mounts[target]["type"], "volume", name)

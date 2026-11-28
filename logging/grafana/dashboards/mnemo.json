@@ -3,6 +3,7 @@
   "title": "Mnemo",
   "description": "Knowledge service (Spring Boot Actuator), RAG service (FastAPI) and PostgreSQL.",
   "tags": [
+    "vps",
     "metrics"
   ],
   "editable": false,
@@ -17,12 +18,24 @@
     {
       "type": "dashboards",
       "tags": [
-        "metrics"
+        "vps"
       ],
-      "title": "Metrics",
+      "title": "Dashboards",
       "asDropdown": false,
       "includeVars": false,
       "keepTime": true
+    },
+    {
+      "type": "link",
+      "title": "Mnemo logs",
+      "icon": "doc",
+      "tooltip": "Logs of Mnemo",
+      "url": "/d/logs/logs?var-app=mnemo",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false,
+      "asDropdown": false,
+      "tags": []
     }
   ],
   "templating": {

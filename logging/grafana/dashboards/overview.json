@@ -3,6 +3,7 @@
   "title": "Overview",
   "description": "VPS, Mnemo and Pixle at a glance.",
   "tags": [
+    "vps",
     "metrics"
   ],
   "editable": false,
@@ -17,9 +18,9 @@
     {
       "type": "dashboards",
       "tags": [
-        "metrics"
+        "vps"
       ],
-      "title": "Metrics",
+      "title": "Dashboards",
       "asDropdown": false,
       "includeVars": false,
       "keepTime": true

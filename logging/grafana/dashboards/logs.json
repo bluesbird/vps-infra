@@ -3,7 +3,20 @@
   "title": "Logs",
   "description": "Logs of Mnemo, Pixle and the gateway, collected by Alloy from the Docker API.",
   "tags": [
+    "vps",
     "logs"
+  ],
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "vps"
+      ],
+      "title": "Dashboards",
+      "asDropdown": false,
+      "includeVars": false,
+      "keepTime": true
+    }
   ],
   "editable": false,
   "graphTooltip": 1,

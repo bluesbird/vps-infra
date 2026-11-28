@@ -3,6 +3,7 @@
   "title": "VPS",
   "description": "Host CPU, memory and disk (node-exporter).",
   "tags": [
+    "vps",
     "metrics"
   ],
   "editable": false,
@@ -17,9 +18,9 @@
     {
       "type": "dashboards",
       "tags": [
-        "metrics"
+        "vps"
       ],
-      "title": "Metrics",
+      "title": "Dashboards",
       "asDropdown": false,
       "includeVars": false,
       "keepTime": true

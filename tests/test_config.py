@@ -160,9 +160,25 @@ class LoggingStackTests(unittest.TestCase):
         for dashboard in ("overview", "vps", "mnemo", "pixle"):
             content = json.loads((LOGGING / "grafana" / "dashboards"
                                   / f"{dashboard}.json").read_text())
-            self.assertEqual(content["tags"], ["metrics"])
+            self.assertEqual(content["tags"], ["vps", "metrics"])
             for panel in content["panels"]:
                 self.assertEqual(panel["datasource"]["uid"], "prometheus", panel["title"])
+
+    def test_dashboards_share_navigation_and_link_to_app_logs(self):
+        dashboards = {path.stem: json.loads(path.read_text())
+                      for path in (LOGGING / "grafana" / "dashboards").glob("*.json")}
+        self.assertEqual(set(dashboards), {"logs", "overview", "vps", "mnemo", "pixle"})
+        logs = dashboards["logs"]
+        self.assertEqual(logs["uid"], "logs")
+        self.assertIn("app", [v["name"] for v in logs["templating"]["list"]])
+        for name, content in dashboards.items():
+            self.assertIn("vps", content["tags"], name)
+            navigation = content["links"][0]
+            self.assertEqual((navigation["type"], navigation["tags"], navigation["keepTime"]),
+                             ("dashboards", ["vps"], True), name)
+        for app in ("mnemo", "pixle"):
+            urls = [link.get("url") for link in dashboards[app]["links"]]
+            self.assertIn(f"/d/logs/logs?var-app={app}", urls)
 
     def test_data_is_persistent(self):
         config = logging_config()

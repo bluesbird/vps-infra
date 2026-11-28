@@ -145,7 +145,10 @@ approximation: opening a connection also counts as transactions, which matters
 little because both apps use connection pools. It is an average, not a p95;
 per-query percentiles would need `pg_stat_statements`.
 
-**Dashboards** (folder **VPS**, tag `metrics`, linked to each other):
+**Dashboards.** All five dashboards (Logs and the four below) are in the folder
+**VPS**, carry the tag `vps` and share a link bar that keeps the time range.
+Mnemo and Pixle also link to the Logs dashboard filtered to their app, so a
+peak in errors leads straight to the log lines of that time.
 
 | Dashboard | Content |
 | --- | --- |

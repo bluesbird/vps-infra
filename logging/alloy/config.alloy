@@ -1,0 +1,163 @@
+// Ships Mnemo container logs from the Docker API to Loki.
+//
+// Only containers of Mnemo's Compose project (label
+// com.docker.compose.project=$MNEMO_COMPOSE_PROJECT) are collected. Alloy uses
+// the read-only docker-socket-proxy and never mounts the Docker socket.
+
+logging {
+  level  = "warn"
+  format = "logfmt"
+}
+
+discovery.docker "mnemo" {
+  host             = "tcp://docker-socket-proxy:2375"
+  refresh_interval = "15s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("MNEMO_COMPOSE_PROJECT")]
+  }
+}
+
+// Applied by loki.source.docker to every log stream.
+discovery.relabel "mnemo" {
+  targets = []
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label  = "service"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "/(.*)"
+    target_label  = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_log_stream"]
+    target_label  = "stream"
+  }
+}
+
+loki.source.docker "mnemo" {
+  host          = "tcp://docker-socket-proxy:2375"
+  targets       = discovery.docker.mnemo.targets
+  relabel_rules = discovery.relabel.mnemo.rules
+  labels        = {
+    app         = "mnemo",
+    environment = sys.env("LOG_ENVIRONMENT"),
+  }
+  forward_to = [loki.process.mnemo.receiver]
+}
+
+loki.process "mnemo" {
+  forward_to = [loki.write.loki.receiver]
+
+  // Without a saved position Alloy starts at the beginning of each container's
+  // Docker log. Skip what Loki would reject anyway.
+  stage.drop {
+    older_than          = "168h"
+    drop_counter_reason = "too_old"
+  }
+
+  // RabbitMQ colors its output.
+  stage.decolorize { }
+
+  // Docker health probes run every few seconds from inside the container and
+  // carry no information. Public traffic reaches the UI from Caddy and the
+  // RAG service from the UI, never from loopback, so it is kept.
+  stage.match {
+    selector = `{service="ui"}`
+
+    stage.drop {
+      expression          = `^127\.0\.0\.1 - \S+ \[[^\]]+\] "GET / HTTP/1\.1" 200 \d+ "-" "Wget"`
+      drop_counter_reason = "healthcheck"
+    }
+  }
+
+  stage.match {
+    selector = `{service="rag-service"}`
+
+    stage.drop {
+      expression          = `^INFO:\s+127\.0\.0\.1:\d+ - "GET /api/v1/health HTTP/1\.1" 200`
+      drop_counter_reason = "healthcheck"
+    }
+  }
+
+  // Structured JSON logs. Knowledge service writes Spring Boot ECS JSON
+  // (log.level, log.logger), RAG service a flat object (level, logger).
+  // Non-JSON lines pass through unchanged.
+  stage.json {
+    expressions = {
+      level      = "log.level || level",
+      logger     = "log.logger || logger",
+      thread     = "process.thread.name",
+      error_type = "error.type",
+    }
+  }
+
+  // Plain-text formats. Each expression is anchored to one format and only
+  // sets values when it matches.
+  // Uvicorn: "INFO:     Application startup complete."
+  stage.regex {
+    expression = `^(?P<level>[A-Z]+):\s`
+  }
+
+  // PostgreSQL: "2026-11-26 20:05:27.464 UTC [32] LOG:  checkpoint starting"
+  stage.regex {
+    expression = `^\S+ \S+ \S+ \[\d+\] (?P<level>DEBUG|INFO|NOTICE|WARNING|ERROR|LOG|FATAL|PANIC)\d?:`
+  }
+
+  // RabbitMQ: "2026-11-28 15:17:54.558741+00:00 [info] <0.736260.0> ..."
+  stage.regex {
+    expression = `^\S+ \S+ \[(?P<level>debug|info|notice|warning|error|critical|alert|emergency)\] `
+  }
+
+  // nginx error log: "2026/11/28 15:31:55 [error] 29#29: ..."
+  stage.regex {
+    expression = `^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[(?P<level>[a-z]+)\] `
+  }
+
+  // nginx access log: level from the HTTP status.
+  stage.regex {
+    expression = `^\S+ - \S+ \[[^\]]+\] "[^"]*" (?P<http_status>\d{3}) `
+  }
+
+  stage.template {
+    source   = "level"
+    template = `{{ with .http_status }}{{ if hasPrefix "5" . }}error{{ else if hasPrefix "4" . }}warn{{ else }}info{{ end }}{{ else }}{{ with .level }}{{ . }}{{ end }}{{ end }}`
+  }
+
+  // One small, fixed set of level values: trace, debug, info, warn, error,
+  // critical, unknown.
+  stage.template {
+    source   = "level"
+    template = `{{ $l := lower (default "" .level) }}{{ if has $l (list "warn" "warning") }}warn{{ else if has $l (list "error" "err") }}error{{ else if has $l (list "fatal" "panic" "crit" "critical" "alert" "emerg" "emergency") }}critical{{ else if has $l (list "info" "log" "notice") }}info{{ else if has $l (list "debug" "trace") }}{{ $l }}{{ else }}unknown{{ end }}`
+  }
+
+  stage.labels {
+    values = {
+      level = "",
+    }
+  }
+
+  // High-cardinality details go to structured metadata, not to labels.
+  // container and stream are moved from the labels.
+  stage.structured_metadata {
+    values = {
+      logger      = "",
+      thread      = "",
+      error_type  = "",
+      http_status = "",
+      container   = "",
+      stream      = "",
+    }
+  }
+}
+
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

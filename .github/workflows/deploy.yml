@@ -27,6 +27,15 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,src=$PWD/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
             caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Validate logging configuration
+        env:
+          GRAFANA_ADMIN_PASSWORD: compose-validation-only
+        run: |
+          docker compose -f logging/compose.yaml run --rm --no-deps -T loki \
+            -config.file=/etc/loki/loki.yaml -verify-config
+          docker compose -f logging/compose.yaml run --rm --no-deps -T alloy \
+            validate /etc/alloy/config.alloy
+          python3 -m json.tool logging/grafana/dashboards/mnemo-logs.json >/dev/null
 
   deploy:
     needs: validate
@@ -51,7 +60,7 @@ jobs:
         run: |
           rsync -av \
             -e 'ssh -o BatchMode=yes -o IdentitiesOnly=yes -i '"$HOME"'/.ssh/vps_deploy -p 22' \
-            Caddyfile compose.yaml deploy.sh README.md \
+            Caddyfile compose.yaml deploy.sh README.md logging \
             "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes \
             -i "$HOME/.ssh/vps_deploy" -p 22 \

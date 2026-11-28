@@ -1,11 +1,27 @@
 import ipaddress
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
+LOGGING = ROOT / "logging"
+
+
+def logging_config():
+    environment = os.environ.copy()
+    environment["GRAFANA_ADMIN_PASSWORD"] = "compose-validation-only"
+    for name in ("MNEMO_COMPOSE_PROJECT", "LOG_ENVIRONMENT"):
+        environment.pop(name, None)
+    result = subprocess.run(
+        ["docker", "compose", "-f", str(LOGGING / "compose.yaml"),
+         "config", "--format", "json"],
+        env=environment, check=True, capture_output=True, text=True,
+    )
+    return json.loads(result.stdout)
 
 
 class GatewayConfigTests(unittest.TestCase):
@@ -54,6 +70,96 @@ class GatewayConfigTests(unittest.TestCase):
         self.assertIn("handle_path /puzzles/*", caddyfile)
         self.assertIn("root * /srv/pixle/puzzles/public", caddyfile)
         self.assertNotIn("/opt/mnemo/", caddyfile)
+
+
+class LoggingStackTests(unittest.TestCase):
+    def test_logging_is_a_separate_project_with_pinned_images(self):
+        config = logging_config()
+        self.assertEqual(config["name"], "vps-logging")
+        self.assertEqual(set(config["services"]),
+                         {"docker-socket-proxy", "loki", "alloy", "grafana"})
+        for name, service in config["services"].items():
+            self.assertEqual(service["restart"], "unless-stopped", name)
+            self.assertIn("healthcheck", service, name)
+            self.assertIn("no-new-privileges:true", service["security_opt"], name)
+            self.assertEqual(service["cap_drop"], ["ALL"], name)
+            self.assertRegex(service["image"], r":v?\d+\.\d+\.\d+$", name)
+
+    def test_only_grafana_is_published_and_only_on_loopback(self):
+        config = logging_config()
+        for name, service in config["services"].items():
+            if name != "grafana":
+                self.assertNotIn("ports", service, name)
+        ports = config["services"]["grafana"]["ports"]
+        self.assertEqual([(p["host_ip"], p["target"]) for p in ports],
+                         [("127.0.0.1", 3000)])
+        self.assertTrue(config["networks"]["docker-api"]["internal"])
+        self.assertTrue(config["networks"]["loki"]["internal"])
+        self.assertEqual(set(config["services"]["loki"]["networks"]), {"loki"})
+        self.assertNotIn("grafana", (ROOT / "Caddyfile").read_text())
+
+    def test_only_the_socket_proxy_sees_the_docker_socket_read_only(self):
+        config = logging_config()
+        for name, service in config["services"].items():
+            sockets = [v for v in service.get("volumes", [])
+                       if v["source"] == "/var/run/docker.sock"]
+            if name == "docker-socket-proxy":
+                self.assertEqual(len(sockets), 1)
+                self.assertTrue(sockets[0]["read_only"])
+            else:
+                self.assertEqual(sockets, [], name)
+        environment = config["services"]["docker-socket-proxy"]["environment"]
+        enabled = {k for k, v in environment.items() if v == "1"} - {"DISABLE_IPV6"}
+        self.assertEqual(enabled, {"CONTAINERS", "NETWORKS"})
+        self.assertEqual(environment["POST"], "0")
+        self.assertEqual(set(config["services"]["docker-socket-proxy"]["networks"]),
+                         {"docker-api"})
+
+    def test_data_is_persistent(self):
+        config = logging_config()
+        expected = {"loki": "/loki", "alloy": "/var/lib/alloy/data",
+                    "grafana": "/var/lib/grafana"}
+        for name, target in expected.items():
+            mounts = {v["target"]: v for v in config["services"][name]["volumes"]}
+            self.assertEqual(mounts[target]["type"], "volume", name)
+        self.assertEqual(config["services"]["alloy"]["user"], "473:473")
+
+    def test_alloy_collects_only_mnemo_through_the_proxy(self):
+        config = logging_config()
+        environment = config["services"]["alloy"]["environment"]
+        self.assertEqual(environment["MNEMO_COMPOSE_PROJECT"], "deploy")
+        self.assertEqual(environment["LOG_ENVIRONMENT"], "production")
+        alloy = (LOGGING / "alloy" / "config.alloy").read_text()
+        self.assertEqual(
+            len(re.findall(r'^\s*host\s*=\s*"tcp://docker-socket-proxy:2375"$', alloy, re.M)), 2)
+        self.assertIn('"com.docker.compose.project=" + sys.env("MNEMO_COMPOSE_PROJECT")',
+                      alloy)
+        self.assertNotIn("docker.sock", alloy)
+        self.assertEqual(re.findall(r"^(\S+ \"[^\"]+\") \{", alloy, re.M), [
+            'discovery.docker "mnemo"', 'discovery.relabel "mnemo"',
+            'loki.source.docker "mnemo"', 'loki.process "mnemo"', 'loki.write "loki"',
+        ])
+        self.assertIn('url = "http://loki:3100/loki/api/v1/push"', alloy)
+
+    def test_loki_retention_is_enabled(self):
+        loki = (LOGGING / "loki" / "loki.yaml").read_text()
+        self.assertIn("auth_enabled: false", loki)
+        self.assertIn("retention_enabled: true", loki)
+        self.assertIn("retention_period: 720h", loki)
+        self.assertIn("delete_request_store: filesystem", loki)
+        self.assertIn("path_prefix: /loki", loki)
+
+    def test_grafana_provisioning_matches_the_datasource(self):
+        datasource = (LOGGING / "grafana" / "provisioning" / "datasources"
+                      / "loki.yaml").read_text()
+        self.assertIn("uid: loki", datasource)
+        self.assertIn("url: http://loki:3100", datasource)
+        dashboard = json.loads((LOGGING / "grafana" / "dashboards"
+                                / "mnemo-logs.json").read_text())
+        for panel in dashboard["panels"]:
+            self.assertEqual(panel["datasource"]["uid"], "loki")
+            for target in panel["targets"]:
+                self.assertIn('app="mnemo"', target["expr"])
 
 
 if __name__ == "__main__":

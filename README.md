@@ -21,8 +21,8 @@ configuration into `/home/mnemo-agent/vps-infra`, and runs `deploy.sh`. The
 website files themselves remain deployed from the `bluesbird-website`
 repository.
 
-For manual deployment, copy the changed `Caddyfile`, `compose.yaml`, and
-`deploy.sh` into `/home/mnemo-agent/vps-infra` and run:
+For manual deployment, copy the changed `Caddyfile`, `compose.yaml`,
+`deploy.sh`, and `logging/` into `/home/mnemo-agent/vps-infra` and run:
 
 ```sh
 bash deploy.sh
@@ -36,11 +36,11 @@ Before running the gateway deployment, publish the static
 `/srv/bluesbird/website` as described in that repository's README. The
 deployment script rejects a missing `index.html`.
 
-The script validates the configuration, starts only Caddy, and checks Mnemo,
-Pixle, and all Bluesbird legal pages over HTTPS. Both apps must already be
-running and the website must be published. A failed check returns a nonzero
-exit status; inspect `docker compose logs --tail 100 caddy`. There is no
-automatic rollback.
+The script validates the configuration, starts Caddy and Uptime Kuma, and
+checks Mnemo, Pixle, and all Bluesbird legal pages over HTTPS. It then starts
+the logging stack (see below). Both apps must already be running and the
+website must be published. A failed check returns a nonzero exit status;
+inspect `docker compose logs --tail 100 caddy`. There is no automatic rollback.
 
 ## Automatic deployment
 
@@ -91,3 +91,20 @@ before anyone else can, and turn on 2FA. Its data lives in the
 
 Because Kuma runs on the same VPS, it cannot report the VPS itself being down.
 An external free check on `https://mnemo-hub.duckdns.org/` covers that.
+
+## Centralized logging
+
+`logging/` is a separate Compose project (`vps-logging`) with Grafana Loki,
+Grafana Alloy and Grafana. Alloy reads the logs of all Mnemo containers from
+the Docker API through a read-only socket proxy. Mnemo itself is unchanged.
+Logs are kept for 30 days. Grafana is not routed through Caddy; it listens on
+`127.0.0.1:3000` on the VPS and is reached through an SSH tunnel:
+
+```sh
+ssh -N -L 3000:127.0.0.1:3000 mnemo-agent@<vps-host>
+```
+
+`deploy.sh` deploys the stack after the gateway checks pass. On the first
+deployment it generates the Grafana admin password in `logging/.env`, which
+stays on the VPS. See [logging/README.md](logging/README.md) for
+configuration, searching logs and operations.

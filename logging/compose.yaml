@@ -1,0 +1,156 @@
+name: vps-logging
+
+# Centralized logging: Alloy reads container logs through a read-only Docker API
+# proxy, Loki stores them, Grafana queries them. Nothing here is reachable from
+# the internet: Grafana listens on the VPS loopback interface only (use an SSH
+# tunnel), Loki and Alloy have no published ports.
+
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  docker-socket-proxy:
+    <<: *defaults
+    image: tecnativa/docker-socket-proxy:v0.5.0
+    environment:
+      # Read-only access to /containers (list, inspect, logs) and /networks
+      # (needed by Docker discovery). Every other API section and all
+      # non-GET requests are rejected.
+      CONTAINERS: 1
+      NETWORKS: 1
+      EVENTS: 0
+      POST: 0
+      # Containers have no IPv6 loopback by default; bind IPv4 only.
+      DISABLE_IPV6: 1
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    networks:
+      - docker-api
+    mem_limit: 64m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2375/_ping"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  loki:
+    <<: *defaults
+    image: grafana/loki:3.7.11
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    volumes:
+      - ./loki:/etc/loki:ro
+      - loki_data:/loki
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks:
+      - loki
+    mem_limit: 1g
+    healthcheck:
+      test: ["CMD", "/usr/bin/loki", "-health", "-health.url=http://127.0.0.1:3100/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  alloy:
+    <<: *defaults
+    image: grafana/alloy:v1.22.0
+    user: "473:473"
+    command:
+      - run
+      # Debug UI and healthcheck only; not reachable from other containers.
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --storage.path=/var/lib/alloy/data
+      - --disable-reporting
+      - /etc/alloy/config.alloy
+    environment:
+      MNEMO_COMPOSE_PROJECT: ${MNEMO_COMPOSE_PROJECT:-deploy}
+      LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-production}
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      # Read positions; prevents re-sending logs after a restart.
+      - alloy_data:/var/lib/alloy/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks:
+      - docker-api
+      - loki
+    depends_on:
+      docker-socket-proxy:
+        condition: service_healthy
+      loki:
+        condition: service_healthy
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/12345 && printf 'GET /-/ready HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200 '"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  grafana:
+    <<: *defaults
+    image: grafana/grafana:13.3.2
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in logging/.env}
+      GF_SERVER_ROOT_URL: http://localhost:3000/
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SECURITY_COOKIE_SAMESITE: strict
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_LOG_MODE: console
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    networks:
+      - loki
+      - grafana
+    depends_on:
+      loki:
+        condition: service_healthy
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+networks:
+  # Internal networks have no route to the outside world.
+  docker-api:
+    internal: true
+  loki:
+    internal: true
+  # Grafana's only non-internal network, required for the loopback port.
+  grafana:
+
+volumes:
+  loki_data:
+  alloy_data:
+  grafana_data:

@@ -95,9 +95,10 @@ An external free check on `https://mnemo-hub.duckdns.org/` covers that.
 ## Centralized logging
 
 `logging/` is a separate Compose project (`vps-logging`) with Grafana Loki,
-Grafana Alloy and Grafana. Alloy reads the logs of all Mnemo containers from
-the Docker API through a read-only socket proxy. Mnemo itself is unchanged.
-Logs are kept for 30 days. Grafana is not routed through Caddy; it listens on
+Grafana Alloy and Grafana. Alloy reads the container logs of Mnemo, Pixle and
+this gateway (Caddy, Uptime Kuma) from the Docker API through a read-only
+socket proxy. The apps themselves are unchanged, and Caddy keeps no visitor
+access logs. Logs are kept for 30 days. Grafana is not routed through Caddy; it listens on
 `127.0.0.1:3000` on the VPS and is reached through an SSH tunnel:
 
 ```sh

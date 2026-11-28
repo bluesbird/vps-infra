@@ -1,12 +1,13 @@
 # Centralized logging
 
-Grafana Alloy reads the logs of all Mnemo containers from the Docker API and
-pushes them to Grafana Loki. Grafana is used to search them. The stack is a
-separate Compose project (`vps-logging`) next to the gateway. Mnemo is not
-changed: it keeps writing to stdout/stderr and knows nothing about Loki.
+Grafana Alloy reads the container logs of Mnemo, Pixle and the gateway from the
+Docker API and pushes them to Grafana Loki. Grafana is used to search them. The
+stack is a separate Compose project (`vps-logging`) next to the gateway. No
+application is changed: they keep writing to stdout/stderr and know nothing
+about Loki.
 
 ```text
-Mnemo containers ── stdout/stderr ──▶ Docker
+App containers ──── stdout/stderr ──▶ Docker
                                         │ /var/run/docker.sock (read-only)
                                docker-socket-proxy   GET /containers, /networks only
                                         │ internal network docker-api
@@ -18,9 +19,9 @@ Mnemo containers ── stdout/stderr ──▶ Docker
 | Service | Image | Purpose |
 | --- | --- | --- |
 | `docker-socket-proxy` | `tecnativa/docker-socket-proxy` | Read-only Docker API for Alloy; every non-GET request and all other API sections are refused |
-| `alloy` | `grafana/alloy` | Discovers Mnemo containers, tails their logs, parses levels and pushes to Loki |
+| `alloy` | `grafana/alloy` | Discovers the app containers, tails their logs, parses levels and pushes to Loki |
 | `loki` | `grafana/loki` | Stores logs on the filesystem with 30-day retention |
-| `grafana` | `grafana/grafana` | UI with a provisioned Loki datasource and a "Mnemo logs" dashboard |
+| `grafana` | `grafana/grafana` | UI with a provisioned Loki datasource and a "Logs" dashboard |
 
 None of them is reachable from the internet. Loki and Alloy have no published
 ports, and their networks are `internal` (they have no route out). Grafana
@@ -28,43 +29,58 @@ listens on the VPS loopback interface only.
 
 ## What is collected
 
-Every container of Mnemo's Compose project, selected by the Docker label
-`com.docker.compose.project=deploy`. Today these are `knowledge-service`,
-`rag-service`, `ui`, `db`, `rabbitmq` and the one-shot `starter-data` job.
-New Mnemo services are picked up automatically within 15 seconds. Containers of
-other projects (Pixle, the gateway, this stack) are not collected.
+Every container of three Compose projects, selected by their Docker label
+`com.docker.compose.project`:
+
+| `app` label | Compose project | Services today |
+| --- | --- | --- |
+| `mnemo` | `deploy` | `knowledge-service`, `rag-service`, `ui`, `db`, `rabbitmq`, one-shot `starter-data` |
+| `pixle` | `pixle` | `api`, `frontend`, `db` |
+| `gateway` | `vps-infra` | `caddy`, `uptime-kuma` |
+
+New services in these projects are picked up automatically within 15 seconds.
+Other containers, including this stack, are not collected.
+
+The gateway's Caddy has no access logging. Its logs are operational messages
+(start-up, configuration, TLS certificates, errors), not visitor requests. The
+Bluesbird website therefore has no request logs, as its privacy policy states.
+A test in `tests/test_config.py` fails if a `log` directive is added to the
+Caddyfile; update the privacy policy before changing that.
 
 Each line gets these labels:
 
 | Label | Value |
 | --- | --- |
-| `app` | `mnemo` |
+| `app` | `mnemo`, `pixle` or `gateway` |
 | `service` | Compose service name, e.g. `knowledge-service` |
 | `environment` | `production` |
 | `level` | `trace`, `debug`, `info`, `warn`, `error`, `critical` or `unknown` |
 
 Details that would create too many label values are stored as Loki
 *structured metadata*. They can be filtered on, but don't create new streams:
-`container`, `stream` (stdout/stderr), `logger`, `thread`, `error_type` and
-`http_status`.
+`container`, `stream` (stdout/stderr), `logger`, `component`, `thread`,
+`error_type` and `http_status`.
 
 The log line itself is stored unchanged, so JSON lines can be parsed with
-`| json` at query time. Alloy derives `level` from:
+`| json` at query time. Alloy derives `level` from the line format, not from
+the service name:
 
-| Source | Format | Level from |
+| Format | Used by | Level from |
 | --- | --- | --- |
-| Knowledge service | Spring Boot ECS JSON | `log.level` (`logger`, `thread`, `error_type` too) |
-| RAG service | JSON (`RAG_LOG_FORMAT=json`) | `level` (`logger` too) |
-| RAG service (uvicorn) | `INFO:     ...` | Prefix |
-| UI (nginx) | Access log / error log | HTTP status (5xx error, 4xx warn) / `[error]` |
-| PostgreSQL | `... [32] LOG:  ...` | Severity (`LOG` becomes `info`) |
-| RabbitMQ | `... [info] <0.1.0> ...` | Severity (colour codes are stripped) |
+| Spring Boot ECS JSON | Mnemo Knowledge service | `log.level` (`logger`, `thread`, `error_type` too) |
+| Flat JSON | Mnemo RAG service, Caddy (gateway, Pixle frontend) | `level` (`logger` too) |
+| Uvicorn `INFO:     ...` | Mnemo RAG service, Pixle API | Prefix |
+| nginx access / error log | Mnemo UI | HTTP status (5xx error, 4xx warn) / `[error]` |
+| PostgreSQL `... [32] LOG:  ...` | Mnemo and Pixle databases | Severity (`LOG` becomes `info`) |
+| RabbitMQ `... [info] <0.1.0> ...` | Mnemo RabbitMQ | Severity |
+| Uptime Kuma `... [MONITOR] INFO: ...` | Gateway | Severity (`component` too) |
 
-Two kinds of lines are dropped before storage: Docker health probes, which
-come from loopback inside the container (the UI's `wget` probe of `/` and the
-RAG service's `/api/v1/health` probe), and lines older than seven days, which
-Loki would reject anyway. Health checks from outside the container, such as
-Uptime Kuma's or the deploy script's, are kept.
+Colour codes are stripped from all lines. Two kinds of lines are dropped
+before storage: Docker health probes, which come from loopback inside the
+container (the Mnemo UI's `wget` probe of `/`, and the `/api/v1/health` and
+`/api/health` probes of the Mnemo RAG service and the Pixle API), and lines
+older than seven days, which Loki would reject anyway. Health checks from
+outside the container, such as Uptime Kuma's or the deploy script's, are kept.
 
 ## Deploy
 
@@ -82,9 +98,9 @@ the script:
 3. Starts the stack and restarts Loki, Alloy and Grafana. The copied
    configuration files are new files, so the restart makes the containers load
    them.
-4. Waits until all four healthchecks pass and Grafana can reach Loki. If Loki
-   has no Mnemo logs from the last six hours, the script prints a warning
-   without failing.
+4. Waits until all four healthchecks pass and Grafana can reach Loki. For each
+   app without logs in Loki from the last six hours, the script prints a
+   warning without failing.
 
 For a manual deployment, copy the repository files to
 `/home/mnemo-agent/vps-infra` and run `bash deploy.sh` (see the
@@ -106,7 +122,7 @@ docker compose restart alloy  # reload a changed config.alloy
 | `alloy/config.alloy` | Container selection, parsing, labels |
 | `loki/loki.yaml` | Storage, retention, ingestion limits |
 | `grafana/provisioning/` | Loki datasource (`uid: loki`) and dashboard provider |
-| `grafana/dashboards/` | The "Mnemo logs" dashboard (read-only in the UI) |
+| `grafana/dashboards/` | The "Logs" dashboard (read-only in the UI) |
 | `logging/.env` on the VPS only | Private settings, see below |
 
 Variables in `logging/.env`:
@@ -114,7 +130,9 @@ Variables in `logging/.env`:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `GRAFANA_ADMIN_PASSWORD` | generated | Initial password of the Grafana `admin` user |
-| `MNEMO_COMPOSE_PROJECT` | `deploy` | Compose project whose containers are collected |
+| `MNEMO_COMPOSE_PROJECT` | `deploy` | Compose project collected as `app="mnemo"` |
+| `PIXLE_COMPOSE_PROJECT` | `pixle` | Compose project collected as `app="pixle"` |
+| `GATEWAY_COMPOSE_PROJECT` | `vps-infra` | Compose project collected as `app="gateway"` |
 | `LOG_ENVIRONMENT` | `production` | Value of the `environment` label |
 
 Grafana stores the admin password in its database on first start. Changing
@@ -147,11 +165,11 @@ machine with your usual SSH key:
 ssh -N -L 3000:127.0.0.1:3000 mnemo-agent@<vps-host>
 ```
 
-Then open <http://localhost:3000> and log in as `admin`. To read the
-password on the VPS:
+Then open <http://localhost:3000> and log in as `admin`. To show the
+password (`GRAFANA_ADMIN_PASSWORD=...`):
 
 ```sh
-sed -n 's/^GRAFANA_ADMIN_PASSWORD=//p' /home/mnemo-agent/vps-infra/logging/.env
+ssh mnemo-agent@<vps-host> cat vps-infra/logging/.env
 ```
 
 Sign-up and anonymous access are disabled. Create personal accounts under
@@ -159,9 +177,9 @@ Sign-up and anonymous access are disabled. Create personal accounts under
 
 ## Search logs
 
-- **Dashboards → Mnemo → Mnemo logs** shows log volume by level, errors per
-  service and the log lines. Filter by service, level and a case-insensitive
-  text or regex.
+- **Dashboards → VPS → Logs** shows log volume by level, errors per service
+  and the log lines. Filter by app, service, level and a case-insensitive text
+  or regex.
 - **Drilldown → Logs** browses services and levels and groups recurring
   messages into patterns, without writing queries.
 - **Explore** (datasource *Loki*) is for LogQL queries:
@@ -169,9 +187,10 @@ Sign-up and anonymous access are disabled. Create personal accounts under
 ```logql
 # Everything from one service
 {app="mnemo", service="knowledge-service"}
+{app="pixle", service="api"}
 
-# Errors and critical lines across Mnemo
-{app="mnemo", level=~"error|critical"}
+# Errors and critical lines across all apps
+{level=~"error|critical"}
 
 # Text search, case-insensitive
 {app="mnemo"} |~ "(?i)outbox"
@@ -181,11 +200,16 @@ Sign-up and anonymous access are disabled. Create personal accounts under
 
 # Structured metadata
 {service="rag-service"} | logger = "app.services.periodic_reconciler"
-{service="ui"} | http_status =~ "5.."
+{app="mnemo", service="ui"} | http_status =~ "5.."
+{app="gateway", service="caddy"} | logger =~ "tls.*"
+{app="gateway", service="uptime-kuma", level="warn"}
 
-# Error rate per service in 5-minute windows
-sum by (service) (count_over_time({app="mnemo", level="error"}[5m]))
+# Error rate per app and service in 5-minute windows
+sum by (app, service) (count_over_time({level="error"}[5m]))
 ```
+
+Service names such as `db` and `api` repeat across apps; add `app` to the
+selector to tell them apart.
 
 Within a query, `| json` turns JSON keys into fields, with dots replaced by
 underscores (`log.logger` becomes `log_logger`). Adding
@@ -203,8 +227,11 @@ underscores (`log.logger` becomes `log_logger`). Adding
   of it before exposing it: logs can contain note titles, questions and
   client IPs.
 - Usage reporting and update checks are disabled in Loki, Alloy and Grafana.
-- Logs carry what Mnemo writes. Mnemo must not log secrets, because they would
-  be kept for 30 days.
+- Logs carry what the apps write. They must not log secrets, because these
+  would be kept for 30 days.
+- Pixle's API is also reachable directly on host port 18000, so its logs can
+  contain the IPs of scanners that hit that port. Requests through Caddy show
+  an internal Docker address instead of the visitor's IP.
 
 ## Limitations
 
@@ -215,11 +242,15 @@ underscores (`log.logger` becomes `log_logger`). Adding
   resumes from its saved position. A container removed in the meantime loses
   its unread lines.
 - The first start backfills at most seven days of each container's Docker log.
-- This stack does not change the Docker log rotation of the Mnemo containers.
+- This stack does not change the Docker log rotation of the app containers.
 
 ## Adding another application
 
-Add a second `discovery.docker` / `loki.source.docker` pair to
-`alloy/config.alloy` with that application's Compose project filter and its own
-`app` label, and forward it to `loki.process.mnemo.receiver` or to a separate
-`loki.process` block. Neither the application nor Loki needs any change.
+Copy one `discovery.docker` / `loki.source.docker` pair in
+`alloy/config.alloy`, give it the application's Compose project filter and its
+own `app` label, and forward it to `loki.process.apps.receiver`. Add the
+project variable to `compose.yaml`, the app to the check at the end of
+`deploy.sh`, and a parsing stage if its log format is new. Keep existing
+component names unchanged: Alloy stores read positions per component, and a
+renamed component reads its containers' logs from the start again. Neither the
+application nor Loki needs any change.

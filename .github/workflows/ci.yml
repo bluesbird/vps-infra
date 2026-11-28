@@ -31,7 +31,7 @@ jobs:
             -config.file=/etc/loki/loki.yaml -verify-config
           docker compose -f logging/compose.yaml run --rm --no-deps -T alloy \
             validate /etc/alloy/config.alloy
-          python3 -m json.tool logging/grafana/dashboards/mnemo-logs.json >/dev/null
+          python3 -m json.tool logging/grafana/dashboards/logs.json >/dev/null
 
   deploy:
     name: Deploy to VPS

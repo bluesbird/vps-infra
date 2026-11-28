@@ -81,6 +81,8 @@ services:
       - /etc/alloy/config.alloy
     environment:
       MNEMO_COMPOSE_PROJECT: ${MNEMO_COMPOSE_PROJECT:-deploy}
+      PIXLE_COMPOSE_PROJECT: ${PIXLE_COMPOSE_PROJECT:-pixle}
+      GATEWAY_COMPOSE_PROJECT: ${GATEWAY_COMPOSE_PROJECT:-vps-infra}
       LOG_ENVIRONMENT: ${LOG_ENVIRONMENT:-production}
     volumes:
       - ./alloy:/etc/alloy:ro

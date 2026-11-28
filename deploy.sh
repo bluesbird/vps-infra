@@ -74,7 +74,9 @@ done
   --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 http://loki:3100/ready
 apps=$("${logging[@]}" exec -T grafana curl --fail --silent --show-error --max-time 10 \
   http://loki:3100/loki/api/v1/label/app/values)
-case "$apps" in
-  *'"mnemo"'*) ;;
-  *) echo "Warning: Loki has no Mnemo logs from the last 6 hours yet." >&2 ;;
-esac
+for app in mnemo pixle gateway; do
+  case "$apps" in
+    *"\"$app\""*) ;;
+    *) echo "Warning: Loki has no $app logs from the last 6 hours yet." >&2 ;;
+  esac
+done

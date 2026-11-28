@@ -1,8 +1,12 @@
-// Ships Mnemo container logs from the Docker API to Loki.
+// Ships container logs from the Docker API to Loki.
 //
-// Only containers of Mnemo's Compose project (label
-// com.docker.compose.project=$MNEMO_COMPOSE_PROJECT) are collected. Alloy uses
+// Only the Compose projects listed below are collected, each under its own
+// `app` label: Mnemo, Pixle and the gateway (Caddy, Uptime Kuma). Alloy uses
 // the read-only docker-socket-proxy and never mounts the Docker socket.
+// The gateway has no access logging, so no visitor requests are collected.
+//
+// To add an application, copy one discovery.docker/loki.source.docker pair.
+// Keep component names stable: Alloy stores read positions per component.
 
 logging {
   level  = "warn"
@@ -19,8 +23,28 @@ discovery.docker "mnemo" {
   }
 }
 
-// Applied by loki.source.docker to every log stream.
-discovery.relabel "mnemo" {
+discovery.docker "pixle" {
+  host             = "tcp://docker-socket-proxy:2375"
+  refresh_interval = "15s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("PIXLE_COMPOSE_PROJECT")]
+  }
+}
+
+discovery.docker "gateway" {
+  host             = "tcp://docker-socket-proxy:2375"
+  refresh_interval = "15s"
+
+  filter {
+    name   = "label"
+    values = ["com.docker.compose.project=" + sys.env("GATEWAY_COMPOSE_PROJECT")]
+  }
+}
+
+// Applied by every loki.source.docker to each log stream.
+discovery.relabel "containers" {
   targets = []
 
   rule {
@@ -43,15 +67,37 @@ discovery.relabel "mnemo" {
 loki.source.docker "mnemo" {
   host          = "tcp://docker-socket-proxy:2375"
   targets       = discovery.docker.mnemo.targets
-  relabel_rules = discovery.relabel.mnemo.rules
+  relabel_rules = discovery.relabel.containers.rules
   labels        = {
     app         = "mnemo",
     environment = sys.env("LOG_ENVIRONMENT"),
   }
-  forward_to = [loki.process.mnemo.receiver]
+  forward_to = [loki.process.apps.receiver]
 }
 
-loki.process "mnemo" {
+loki.source.docker "pixle" {
+  host          = "tcp://docker-socket-proxy:2375"
+  targets       = discovery.docker.pixle.targets
+  relabel_rules = discovery.relabel.containers.rules
+  labels        = {
+    app         = "pixle",
+    environment = sys.env("LOG_ENVIRONMENT"),
+  }
+  forward_to = [loki.process.apps.receiver]
+}
+
+loki.source.docker "gateway" {
+  host          = "tcp://docker-socket-proxy:2375"
+  targets       = discovery.docker.gateway.targets
+  relabel_rules = discovery.relabel.containers.rules
+  labels        = {
+    app         = "gateway",
+    environment = sys.env("LOG_ENVIRONMENT"),
+  }
+  forward_to = [loki.process.apps.receiver]
+}
+
+loki.process "apps" {
   forward_to = [loki.write.loki.receiver]
 
   // Without a saved position Alloy starts at the beginning of each container's
@@ -61,33 +107,28 @@ loki.process "mnemo" {
     drop_counter_reason = "too_old"
   }
 
-  // RabbitMQ colors its output.
+  // RabbitMQ and Uptime Kuma color their output.
   stage.decolorize { }
 
   // Docker health probes run every few seconds from inside the container and
-  // carry no information. Public traffic reaches the UI from Caddy and the
-  // RAG service from the UI, never from loopback, so it is kept.
-  stage.match {
-    selector = `{service="ui"}`
-
-    stage.drop {
-      expression          = `^127\.0\.0\.1 - \S+ \[[^\]]+\] "GET / HTTP/1\.1" 200 \d+ "-" "Wget"`
-      drop_counter_reason = "healthcheck"
-    }
+  // carry no information. Both patterns only match requests from the
+  // container's own loopback; real traffic arrives from Caddy or other
+  // containers and is kept.
+  // Mnemo UI (nginx, wget probe of /).
+  stage.drop {
+    expression          = `^127\.0\.0\.1 - \S+ \[[^\]]+\] "GET / HTTP/1\.1" 200 \d+ "-" "Wget"`
+    drop_counter_reason = "healthcheck"
   }
 
-  stage.match {
-    selector = `{service="rag-service"}`
-
-    stage.drop {
-      expression          = `^INFO:\s+127\.0\.0\.1:\d+ - "GET /api/v1/health HTTP/1\.1" 200`
-      drop_counter_reason = "healthcheck"
-    }
+  // Uvicorn health endpoints: Mnemo RAG service /api/v1/health, Pixle API /api/health.
+  stage.drop {
+    expression          = `^INFO:\s+127\.0\.0\.1:\d+ - "GET /api(/v1)?/health HTTP/1\.1" 200`
+    drop_counter_reason = "healthcheck"
   }
 
   // Structured JSON logs. Knowledge service writes Spring Boot ECS JSON
-  // (log.level, log.logger), RAG service a flat object (level, logger).
-  // Non-JSON lines pass through unchanged.
+  // (log.level, log.logger); RAG service and Caddy (gateway, Pixle frontend)
+  // write flat objects (level, logger). Non-JSON lines pass through unchanged.
   stage.json {
     expressions = {
       level      = "log.level || level",
@@ -119,6 +160,11 @@ loki.process "mnemo" {
     expression = `^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2} \[(?P<level>[a-z]+)\] `
   }
 
+  // Uptime Kuma: "2026-11-28T16:11:24+01:00 [MONITOR] INFO: Get Monitor: 5"
+  stage.regex {
+    expression = `^\d{4}-\d{2}-\d{2}T\S+ \[(?P<component>[^\]]+)\] (?P<level>[A-Z]+):`
+  }
+
   // nginx access log: level from the HTTP status.
   stage.regex {
     expression = `^\S+ - \S+ \[[^\]]+\] "[^"]*" (?P<http_status>\d{3}) `
@@ -147,6 +193,7 @@ loki.process "mnemo" {
   stage.structured_metadata {
     values = {
       logger      = "",
+      component   = "",
       thread      = "",
       error_type  = "",
       http_status = "",

@@ -14,7 +14,8 @@ LOGGING = ROOT / "logging"
 def logging_config():
     environment = os.environ.copy()
     environment["GRAFANA_ADMIN_PASSWORD"] = "compose-validation-only"
-    for name in ("MNEMO_COMPOSE_PROJECT", "LOG_ENVIRONMENT"):
+    for name in ("MNEMO_COMPOSE_PROJECT", "PIXLE_COMPOSE_PROJECT",
+                 "GATEWAY_COMPOSE_PROJECT", "LOG_ENVIRONMENT"):
         environment.pop(name, None)
     result = subprocess.run(
         ["docker", "compose", "-f", str(LOGGING / "compose.yaml"),
@@ -124,22 +125,40 @@ class LoggingStackTests(unittest.TestCase):
             self.assertEqual(mounts[target]["type"], "volume", name)
         self.assertEqual(config["services"]["alloy"]["user"], "473:473")
 
-    def test_alloy_collects_only_mnemo_through_the_proxy(self):
+    def test_alloy_collects_only_listed_projects_through_the_proxy(self):
         config = logging_config()
         environment = config["services"]["alloy"]["environment"]
-        self.assertEqual(environment["MNEMO_COMPOSE_PROJECT"], "deploy")
+        projects = {"mnemo": ("MNEMO_COMPOSE_PROJECT", "deploy"),
+                    "pixle": ("PIXLE_COMPOSE_PROJECT", "pixle"),
+                    "gateway": ("GATEWAY_COMPOSE_PROJECT", "vps-infra")}
+        for variable, default in projects.values():
+            self.assertEqual(environment[variable], default)
         self.assertEqual(environment["LOG_ENVIRONMENT"], "production")
         alloy = (LOGGING / "alloy" / "config.alloy").read_text()
         self.assertEqual(
-            len(re.findall(r'^\s*host\s*=\s*"tcp://docker-socket-proxy:2375"$', alloy, re.M)), 2)
-        self.assertIn('"com.docker.compose.project=" + sys.env("MNEMO_COMPOSE_PROJECT")',
-                      alloy)
+            len(re.findall(r'^\s*host\s*=\s*"tcp://docker-socket-proxy:2375"$', alloy, re.M)),
+            2 * len(projects))
         self.assertNotIn("docker.sock", alloy)
-        self.assertEqual(re.findall(r"^(\S+ \"[^\"]+\") \{", alloy, re.M), [
-            'discovery.docker "mnemo"', 'discovery.relabel "mnemo"',
-            'loki.source.docker "mnemo"', 'loki.process "mnemo"', 'loki.write "loki"',
+        components = re.findall(r"^(\S+ \"[^\"]+\") \{", alloy, re.M)
+        self.assertEqual(components, [
+            'discovery.docker "mnemo"', 'discovery.docker "pixle"',
+            'discovery.docker "gateway"', 'discovery.relabel "containers"',
+            'loki.source.docker "mnemo"', 'loki.source.docker "pixle"',
+            'loki.source.docker "gateway"', 'loki.process "apps"', 'loki.write "loki"',
         ])
+        for app, (variable, _) in projects.items():
+            discovery = alloy.split(f'discovery.docker "{app}" {{')[1].split("\n}")[0]
+            self.assertIn(f'"com.docker.compose.project=" + sys.env("{variable}")', discovery)
+            source = alloy.split(f'loki.source.docker "{app}" {{')[1].split("\n}")[0]
+            self.assertIn(f"targets       = discovery.docker.{app}.targets", source)
+            self.assertIn(f'app         = "{app}"', source)
         self.assertIn('url = "http://loki:3100/loki/api/v1/push"', alloy)
+
+    def test_gateway_keeps_no_access_logs(self):
+        # The Bluesbird privacy policy states that the gateway does not enable
+        # access logging. Update that policy before adding a log directive.
+        caddyfile = (ROOT / "Caddyfile").read_text()
+        self.assertIsNone(re.search(r"^\s*log\b", caddyfile, re.M))
 
     def test_loki_retention_is_enabled(self):
         loki = (LOGGING / "loki" / "loki.yaml").read_text()
@@ -155,11 +174,11 @@ class LoggingStackTests(unittest.TestCase):
         self.assertIn("uid: loki", datasource)
         self.assertIn("url: http://loki:3100", datasource)
         dashboard = json.loads((LOGGING / "grafana" / "dashboards"
-                                / "mnemo-logs.json").read_text())
+                                / "logs.json").read_text())
         for panel in dashboard["panels"]:
             self.assertEqual(panel["datasource"]["uid"], "loki")
             for target in panel["targets"]:
-                self.assertIn('app="mnemo"', target["expr"])
+                self.assertIn('app=~"$app"', target["expr"])
 
 
 if __name__ == "__main__":

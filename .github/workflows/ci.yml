@@ -1,14 +1,16 @@
-name: Validate gateway
+name: CI
 
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  config:
+  validate:
+    name: Validate configuration
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,3 +32,39 @@ jobs:
           docker compose -f logging/compose.yaml run --rm --no-deps -T alloy \
             validate /etc/alloy/config.alloy
           python3 -m json.tool logging/grafana/dashboards/mnemo-logs.json >/dev/null
+
+  deploy:
+    name: Deploy to VPS
+    needs: validate
+    # Only main deploys; pull requests and other branches are validated only.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    concurrency:
+      group: vps-gateway
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_SSH_KNOWN_HOSTS: ${{ secrets.VPS_SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/vps_deploy"
+          printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          chmod 600 "$HOME/.ssh/vps_deploy" "$HOME/.ssh/known_hosts"
+
+      - name: Deploy gateway and logging
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_SSH_USER }}
+        run: |
+          rsync -av \
+            -e 'ssh -o BatchMode=yes -o IdentitiesOnly=yes -i '"$HOME"'/.ssh/vps_deploy -p 22' \
+            Caddyfile compose.yaml deploy.sh README.md logging \
+            "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/"
+          ssh -o BatchMode=yes -o IdentitiesOnly=yes \
+            -i "$HOME/.ssh/vps_deploy" -p 22 \
+            "$VPS_USER@$VPS_HOST" \
+            'cd /home/mnemo-agent/vps-infra && bash deploy.sh'

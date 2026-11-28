@@ -69,10 +69,14 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_SSH_USER }}
         run: |
-          rsync -av \
-            -e 'ssh -o BatchMode=yes -o IdentitiesOnly=yes -i '"$HOME"'/.ssh/vps_deploy -p 22' \
-            Caddyfile compose.yaml deploy.sh README.md logging \
+          ssh_command='ssh -o BatchMode=yes -o IdentitiesOnly=yes -i '"$HOME"'/.ssh/vps_deploy -p 22'
+          rsync -av -e "$ssh_command" \
+            Caddyfile compose.yaml deploy.sh README.md \
             "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/"
+          # Mirror logging/ so renamed or removed files (e.g. Grafana
+          # provisioning) disappear on the VPS. The private .env stays.
+          rsync -av --delete --exclude=/.env -e "$ssh_command" \
+            logging/ "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/logging/"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes \
             -i "$HOME/.ssh/vps_deploy" -p 22 \
             "$VPS_USER@$VPS_HOST" \

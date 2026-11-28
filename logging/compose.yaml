@@ -69,7 +69,8 @@ services:
 
   alloy:
     <<: *defaults
-    image: grafana/alloy:v1.22.0
+    # v1.22.0 segfaults at startup on some x86_64 hosts (tested on WSL2).
+    image: grafana/alloy:v1.21.3
     user: "473:473"
     command:
       - run
@@ -106,7 +107,8 @@ services:
 
   grafana:
     <<: *defaults
-    image: grafana/grafana:13.3.2
+    # 13.3.2 segfaults at startup on some x86_64 hosts (tested on WSL2).
+    image: grafana/grafana:13.2.7
     ports:
       - "127.0.0.1:3000:3000"
     environment:

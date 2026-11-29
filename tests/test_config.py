@@ -1,3 +1,4 @@
+import importlib.util
 import ipaddress
 import json
 import os
@@ -182,6 +183,16 @@ class LoggingStackTests(unittest.TestCase):
         rule_lines = [line for line in rules.splitlines() if not line.lstrip().startswith("#")]
         self.assertNotIn("$", "\n".join(rule_lines))
         self.assertIn("datasourceUid: prometheus", rules)
+
+    def test_generated_dashboards_are_up_to_date(self):
+        path = LOGGING / "grafana" / "generate_dashboards.py"
+        spec = importlib.util.spec_from_file_location("generate_dashboards", path)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        for name, text in generator.render().items():
+            committed = (LOGGING / "grafana" / "dashboards" / name).read_text(encoding="utf-8")
+            self.assertEqual(committed, text,
+                             f"{name} is out of date; run python3 {path.relative_to(ROOT)}")
 
     def test_dashboards_share_navigation_and_link_to_app_logs(self):
         dashboards = {path.stem: json.loads(path.read_text())

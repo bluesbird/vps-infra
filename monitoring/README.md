@@ -10,8 +10,8 @@ metrics of the VPS, Mnemo, Pixle and the gateway. Grafana shows both.
   per database, and the apps' own metrics endpoints (Spring Boot Actuator,
   FastAPI instrumentator).
 
-The directory is still called `logging/` and the project `vps-logging`; renaming
-them would orphan the existing data volumes.
+The Compose project keeps its original name `vps-logging`; renaming it would
+orphan the existing data volumes.
 
 ```text
 App containers ──── stdout/stderr ──▶ Docker
@@ -136,7 +136,7 @@ logs use. Scrape targets are listed in `prometheus/prometheus.yml`:
 
 **Databases.** Each exporter logs in to its database's `postgres` database as
 the role `monitoring`, a member of `pg_monitor` without write access.
-`deploy.sh` creates the role and sets its password from `logging/.env` on
+`deploy.sh` creates the role and sets its password from `monitoring/.env` on
 every deployment, using `docker exec` with the database container's own
 superuser. Only the `stat_activity` and `stat_database` collectors run.
 
@@ -168,10 +168,10 @@ there is no traffic at all.
 
 `deploy.sh` deploys this stack after the gateway and its HTTPS checks pass, so
 a problem here never blocks the gateway. The GitHub workflow copies the
-`logging/` directory with the rest of the configuration. On every deployment
+`monitoring/` directory with the rest of the configuration. On every deployment
 the script:
 
-1. Adds missing passwords to `logging/.env` (mode 600): the Grafana admin
+1. Adds missing passwords to `monitoring/.env` (mode 600): the Grafana admin
    password and one password per database exporter. Existing values are kept.
    This file never leaves the VPS.
 2. Checks that the networks `deploy_default` and `pixle_default` exist; they
@@ -195,7 +195,7 @@ work right away.
 For a manual deployment, copy the repository files to
 `/home/mnemo-agent/vps-infra` and run `bash deploy.sh` (see the
 [main README](../README.md)). To manage only this stack, run these from
-`/home/mnemo-agent/vps-infra/logging`:
+`/home/mnemo-agent/vps-infra/monitoring`:
 
 ```sh
 docker compose up -d --wait        # start or update
@@ -217,9 +217,9 @@ docker compose restart prometheus  # reload a changed prometheus.yml
 | `grafana/provisioning/alerting/` | Alert rules and the e-mail contact point, see [Alerting](#alerting) |
 | `grafana/dashboards/` | Logs, Overview, VPS, Mnemo and Pixle dashboards (read-only in the UI) |
 | `grafana/generate_dashboards.py` | Source of the four metrics dashboards |
-| `logging/.env` on the VPS only | Private settings, see below |
+| `monitoring/.env` on the VPS only | Private settings, see below |
 
-Variables in `logging/.env`:
+Variables in `monitoring/.env`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
@@ -282,7 +282,7 @@ Alerts with the same name and app arrive in one e-mail.
 
 **Set up e-mail** once, on the VPS:
 
-1. Add the settings to `/home/mnemo-agent/vps-infra/logging/.env`. For Gmail,
+1. Add the settings to `/home/mnemo-agent/vps-infra/monitoring/.env`. For Gmail,
    create an app password (Google account → Security → 2-Step Verification
    → App passwords):
 
@@ -293,7 +293,7 @@ Alerts with the same name and app arrive in one e-mail.
    SMTP_PASSWORD=<app password>
    ```
 
-2. Run `bash deploy.sh` again, or `docker compose up -d grafana` in `logging/`.
+2. Run `bash deploy.sh` again, or `docker compose up -d grafana` in `monitoring/`.
 3. Test it: **Alerting → Contact points → email → Test**.
 
 Without these settings Grafana still evaluates the rules and lists firing
@@ -315,7 +315,7 @@ Then open <http://localhost:3000> and log in as `admin`. To show the
 password (`GRAFANA_ADMIN_PASSWORD=...`):
 
 ```sh
-ssh mnemo-agent@<vps-host> cat vps-infra/logging/.env
+ssh mnemo-agent@<vps-host> cat vps-infra/monitoring/.env
 ```
 
 Sign-up and anonymous access are disabled. Create personal accounts under
@@ -396,7 +396,7 @@ FastAPI instrumentator uses `handler` and status classes (`5xx`).
 - node-exporter sees the host's root filesystem read-only, as user `nobody`,
   without the host's network or process namespace.
 - The database exporters use a role that can read statistics but not change
-  data. Its passwords are generated per VPS and stay in `logging/.env`.
+  data. Its passwords are generated per VPS and stay in `monitoring/.env`.
 - The app metrics endpoints are not published and not proxied by nginx or
   Caddy. Prometheus reaches them over the apps' internal networks.
 - Grafana has no Caddy route. Keep it that way, or put authentication in front

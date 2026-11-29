@@ -9,10 +9,10 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-LOGGING = ROOT / "logging"
+MONITORING = ROOT / "monitoring"
 
 
-def logging_config():
+def monitoring_config():
     environment = os.environ.copy()
     for name in ("GRAFANA_ADMIN_PASSWORD", "MNEMO_PG_MONITOR_PASSWORD",
                  "PIXLE_PG_MONITOR_PASSWORD"):
@@ -21,7 +21,7 @@ def logging_config():
                  "GATEWAY_COMPOSE_PROJECT", "LOG_ENVIRONMENT"):
         environment.pop(name, None)
     result = subprocess.run(
-        ["docker", "compose", "-f", str(LOGGING / "compose.yaml"),
+        ["docker", "compose", "-f", str(MONITORING / "compose.yaml"),
          "config", "--format", "json"],
         env=environment, check=True, capture_output=True, text=True,
     )
@@ -76,9 +76,9 @@ class GatewayConfigTests(unittest.TestCase):
         self.assertNotIn("/opt/mnemo/", caddyfile)
 
 
-class LoggingStackTests(unittest.TestCase):
+class MonitoringStackTests(unittest.TestCase):
     def test_logging_is_a_separate_project_with_pinned_images(self):
-        config = logging_config()
+        config = monitoring_config()
         self.assertEqual(config["name"], "vps-logging")
         self.assertEqual(set(config["services"]), {
             "docker-socket-proxy", "loki", "alloy", "grafana", "prometheus",
@@ -92,7 +92,7 @@ class LoggingStackTests(unittest.TestCase):
             self.assertRegex(service["image"], r":v?\d+\.\d+\.\d+$", name)
 
     def test_only_grafana_is_published_and_only_on_loopback(self):
-        config = logging_config()
+        config = monitoring_config()
         for name, service in config["services"].items():
             if name != "grafana":
                 self.assertNotIn("ports", service, name)
@@ -105,7 +105,7 @@ class LoggingStackTests(unittest.TestCase):
         self.assertNotIn("grafana", (ROOT / "Caddyfile").read_text())
 
     def test_only_the_socket_proxy_sees_the_docker_socket_read_only(self):
-        config = logging_config()
+        config = monitoring_config()
         for name, service in config["services"].items():
             sockets = [v for v in service.get("volumes", [])
                        if v["source"] == "/var/run/docker.sock"]
@@ -122,7 +122,7 @@ class LoggingStackTests(unittest.TestCase):
                          {"docker-api"})
 
     def test_metrics_collectors_are_isolated_and_least_privileged(self):
-        config = logging_config()
+        config = monitoring_config()
         services = config["services"]
         self.assertEqual(config["networks"]["mnemo"]["name"], "deploy_default")
         self.assertEqual(config["networks"]["pixle"]["name"], "pixle_default")
@@ -151,7 +151,7 @@ class LoggingStackTests(unittest.TestCase):
         self.assertIn("NOSUPERUSER NOCREATEDB NOCREATEROLE", deploy)
 
     def test_prometheus_scrapes_every_app_and_exporter(self):
-        prometheus = (LOGGING / "prometheus" / "prometheus.yml").read_text()
+        prometheus = (MONITORING / "prometheus" / "prometheus.yml").read_text()
         targets = re.findall(r'targets: \["([^"]+)"\]', prometheus)
         self.assertEqual(targets, [
             "node-exporter:9100", "deploy-knowledge-service-1:8080", "deploy-rag-service-1:9000",
@@ -159,7 +159,7 @@ class LoggingStackTests(unittest.TestCase):
         ])
         self.assertIn("metrics_path: /actuator/prometheus", prometheus)
         for dashboard in ("overview", "vps", "mnemo", "pixle"):
-            content = json.loads((LOGGING / "grafana" / "dashboards"
+            content = json.loads((MONITORING / "grafana" / "dashboards"
                                   / f"{dashboard}.json").read_text())
             self.assertEqual(content["tags"], ["vps", "metrics"])
             for panel in content["panels"]:
@@ -167,11 +167,11 @@ class LoggingStackTests(unittest.TestCase):
                     self.assertEqual(panel["datasource"]["uid"], "prometheus", panel["title"])
 
     def test_alerting_is_provisioned_and_never_breaks_grafana(self):
-        config = logging_config()
+        config = monitoring_config()
         environment = config["services"]["grafana"]["environment"]
         # Grafana refuses to start when the contact point has no address.
         self.assertTrue(environment["ALERT_EMAIL"])
-        alerting = LOGGING / "grafana" / "provisioning" / "alerting"
+        alerting = MONITORING / "grafana" / "provisioning" / "alerting"
         notifications = (alerting / "notifications.yaml").read_text()
         self.assertIn("addresses: ${ALERT_EMAIL}", notifications)
         rules = (alerting / "rules.yaml").read_text()
@@ -185,18 +185,18 @@ class LoggingStackTests(unittest.TestCase):
         self.assertIn("datasourceUid: prometheus", rules)
 
     def test_generated_dashboards_are_up_to_date(self):
-        path = LOGGING / "grafana" / "generate_dashboards.py"
+        path = MONITORING / "grafana" / "generate_dashboards.py"
         spec = importlib.util.spec_from_file_location("generate_dashboards", path)
         generator = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(generator)
         for name, text in generator.render().items():
-            committed = (LOGGING / "grafana" / "dashboards" / name).read_text(encoding="utf-8")
+            committed = (MONITORING / "grafana" / "dashboards" / name).read_text(encoding="utf-8")
             self.assertEqual(committed, text,
                              f"{name} is out of date; run python3 {path.relative_to(ROOT)}")
 
     def test_dashboards_share_navigation_and_link_to_app_logs(self):
         dashboards = {path.stem: json.loads(path.read_text())
-                      for path in (LOGGING / "grafana" / "dashboards").glob("*.json")}
+                      for path in (MONITORING / "grafana" / "dashboards").glob("*.json")}
         self.assertEqual(set(dashboards), {"logs", "overview", "vps", "mnemo", "pixle"})
         logs = dashboards["logs"]
         self.assertEqual(logs["uid"], "logs")
@@ -211,7 +211,7 @@ class LoggingStackTests(unittest.TestCase):
             self.assertIn(f"/d/logs/logs?var-app={app}", urls)
 
     def test_data_is_persistent(self):
-        config = logging_config()
+        config = monitoring_config()
         expected = {"loki": "/loki", "alloy": "/var/lib/alloy/data",
                     "prometheus": "/prometheus", "grafana": "/var/lib/grafana"}
         for name, target in expected.items():
@@ -220,7 +220,7 @@ class LoggingStackTests(unittest.TestCase):
         self.assertEqual(config["services"]["alloy"]["user"], "473:473")
 
     def test_alloy_collects_only_listed_projects_through_the_proxy(self):
-        config = logging_config()
+        config = monitoring_config()
         environment = config["services"]["alloy"]["environment"]
         projects = {"mnemo": ("MNEMO_COMPOSE_PROJECT", "deploy"),
                     "pixle": ("PIXLE_COMPOSE_PROJECT", "pixle"),
@@ -228,7 +228,7 @@ class LoggingStackTests(unittest.TestCase):
         for variable, default in projects.values():
             self.assertEqual(environment[variable], default)
         self.assertEqual(environment["LOG_ENVIRONMENT"], "production")
-        alloy = (LOGGING / "alloy" / "config.alloy").read_text()
+        alloy = (MONITORING / "alloy" / "config.alloy").read_text()
         self.assertEqual(
             len(re.findall(r'^\s*host\s*=\s*"tcp://docker-socket-proxy:2375"$', alloy, re.M)),
             2 * len(projects))
@@ -255,7 +255,7 @@ class LoggingStackTests(unittest.TestCase):
         self.assertIsNone(re.search(r"^\s*log\b", caddyfile, re.M))
 
     def test_loki_retention_is_enabled(self):
-        loki = (LOGGING / "loki" / "loki.yaml").read_text()
+        loki = (MONITORING / "loki" / "loki.yaml").read_text()
         self.assertIn("auth_enabled: false", loki)
         self.assertIn("retention_enabled: true", loki)
         self.assertIn("retention_period: 720h", loki)
@@ -263,11 +263,11 @@ class LoggingStackTests(unittest.TestCase):
         self.assertIn("path_prefix: /loki", loki)
 
     def test_grafana_provisioning_matches_the_datasource(self):
-        datasource = (LOGGING / "grafana" / "provisioning" / "datasources"
+        datasource = (MONITORING / "grafana" / "provisioning" / "datasources"
                       / "loki.yaml").read_text()
         self.assertIn("uid: loki", datasource)
         self.assertIn("url: http://loki:3100", datasource)
-        dashboard = json.loads((LOGGING / "grafana" / "dashboards"
+        dashboard = json.loads((MONITORING / "grafana" / "dashboards"
                                 / "logs.json").read_text())
         for panel in dashboard["panels"]:
             self.assertEqual(panel["datasource"]["uid"], "loki")

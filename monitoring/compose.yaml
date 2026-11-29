@@ -189,7 +189,7 @@ services:
       - --no-collector.wal
     environment:
       DATA_SOURCE_USER: monitoring
-      DATA_SOURCE_PASS: ${MNEMO_PG_MONITOR_PASSWORD:?Set MNEMO_PG_MONITOR_PASSWORD in logging/.env}
+      DATA_SOURCE_PASS: ${MNEMO_PG_MONITOR_PASSWORD:?Set MNEMO_PG_MONITOR_PASSWORD in monitoring/.env}
     read_only: true
     networks:
       - metrics
@@ -208,7 +208,7 @@ services:
     command: *postgres-exporter-flags
     environment:
       DATA_SOURCE_USER: monitoring
-      DATA_SOURCE_PASS: ${PIXLE_PG_MONITOR_PASSWORD:?Set PIXLE_PG_MONITOR_PASSWORD in logging/.env}
+      DATA_SOURCE_PASS: ${PIXLE_PG_MONITOR_PASSWORD:?Set PIXLE_PG_MONITOR_PASSWORD in monitoring/.env}
     read_only: true
     networks:
       - metrics
@@ -226,7 +226,7 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in logging/.env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in monitoring/.env}
       GF_SERVER_ROOT_URL: http://localhost:3000/
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_AUTH_ANONYMOUS_ENABLED: "false"

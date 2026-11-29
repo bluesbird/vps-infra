@@ -2,7 +2,7 @@
 
 Edit this file, not the JSON, then run:
 
-    python3 logging/grafana/generate_dashboards.py
+    python3 monitoring/grafana/generate_dashboards.py
 
 The Logs dashboard (dashboards/logs.json) is maintained by hand.
 """

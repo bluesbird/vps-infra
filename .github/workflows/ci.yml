@@ -32,13 +32,13 @@ jobs:
           # Prometheus joins the apps' networks, which exist on the VPS.
           docker network create deploy_default
           docker network create pixle_default
-          docker compose -f logging/compose.yaml run --rm --no-deps -T loki \
+          docker compose -f monitoring/compose.yaml run --rm --no-deps -T loki \
             -config.file=/etc/loki/loki.yaml -verify-config
-          docker compose -f logging/compose.yaml run --rm --no-deps -T alloy \
+          docker compose -f monitoring/compose.yaml run --rm --no-deps -T alloy \
             validate /etc/alloy/config.alloy
-          docker compose -f logging/compose.yaml run --rm --no-deps -T \
+          docker compose -f monitoring/compose.yaml run --rm --no-deps -T \
             --entrypoint promtool prometheus check config /etc/prometheus/prometheus.yml
-          for dashboard in logging/grafana/dashboards/*.json; do
+          for dashboard in monitoring/grafana/dashboards/*.json; do
             python3 -m json.tool "$dashboard" >/dev/null
           done
 
@@ -73,10 +73,10 @@ jobs:
           rsync -av -e "$ssh_command" \
             Caddyfile compose.yaml deploy.sh README.md \
             "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/"
-          # Mirror logging/ so renamed or removed files (e.g. Grafana
+          # Mirror monitoring/ so renamed or removed files (e.g. Grafana
           # provisioning) disappear on the VPS. The private .env stays.
           rsync -av --delete --exclude=/.env -e "$ssh_command" \
-            logging/ "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/logging/"
+            monitoring/ "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/monitoring/"
           ssh -o BatchMode=yes -o IdentitiesOnly=yes \
             -i "$HOME/.ssh/vps_deploy" -p 22 \
             "$VPS_USER@$VPS_HOST" \

@@ -1,5 +1,5 @@
 # Where alerts go: one e-mail contact point for everything. ALERT_EMAIL and
-# the SMTP settings come from logging/.env (see README.md, "Alerting").
+# the SMTP settings come from monitoring/.env (see README.md, "Alerting").
 apiVersion: 1
 
 contactPoints:

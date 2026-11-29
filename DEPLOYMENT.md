@@ -25,8 +25,8 @@ these secrets, and protect `main`:
 
 - `Caddyfile`, `compose.yaml`, `deploy.sh`, `README.md`: copied over the old
   versions.
-- `logging/`: mirrored, so files deleted in Git are deleted on the VPS too.
-  `logging/.env` (passwords, SMTP settings) is never touched.
+- `monitoring/`: mirrored, so files deleted in Git are deleted on the VPS too.
+  `monitoring/.env` (passwords, SMTP settings) is never touched.
 
 ## Failures and rollback
 
@@ -34,8 +34,8 @@ Check the failed step in the Actions log, then on the VPS:
 
 ```sh
 cd ~/vps-infra && docker compose logs --tail 100 caddy
-cd ~/vps-infra/logging && docker compose ps
+cd ~/vps-infra/monitoring && docker compose ps
 ```
 
 To roll back, revert the commit and push; CI deploys the previous state.
-Certificates, data volumes and `logging/.env` are kept.
+Certificates, data volumes and `monitoring/.env` are kept.

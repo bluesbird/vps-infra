@@ -22,7 +22,7 @@ website files themselves remain deployed from the `bluesbird-website`
 repository.
 
 For manual deployment, copy the changed `Caddyfile`, `compose.yaml`,
-`deploy.sh`, and `logging/` into `/home/mnemo-agent/vps-infra` and run:
+`deploy.sh`, and `monitoring/` into `/home/mnemo-agent/vps-infra` and run:
 
 ```sh
 bash deploy.sh
@@ -38,7 +38,7 @@ deployment script rejects a missing `index.html`.
 
 The script validates the configuration, starts Caddy and Uptime Kuma, and
 checks Mnemo, Pixle, and all Bluesbird legal pages over HTTPS. It then starts
-the logging stack (see below). Both apps must already be running and the
+the monitoring stack (see below). Both apps must already be running and the
 website must be published. A failed check returns a nonzero exit status;
 inspect `docker compose logs --tail 100 caddy`. There is no automatic rollback.
 
@@ -94,7 +94,7 @@ An external free check on `https://mnemo-hub.duckdns.org/` covers that.
 
 ## Logging and monitoring
 
-`logging/` is a separate Compose project (`vps-logging`) for logs and metrics,
+`monitoring/` is a separate Compose project (`vps-logging`) for logs and metrics,
 shown in one Grafana:
 
 - **Logs:** Grafana Alloy reads the container logs of Mnemo, Pixle and this
@@ -115,7 +115,7 @@ ssh -N -L 3000:127.0.0.1:3000 mnemo-agent@<vps-host>
 
 `deploy.sh` deploys the stack after the gateway checks pass. It generates the
 Grafana admin password and the database exporters' passwords in
-`logging/.env`, which stays on the VPS, and maintains a read-only `monitoring`
+`monitoring/.env`, which stays on the VPS, and maintains a read-only `monitoring`
 role in both databases. The stack joins the Mnemo and Pixle networks, so deploy
-those apps first on a new host. See [logging/README.md](logging/README.md) for
+those apps first on a new host. See [monitoring/README.md](monitoring/README.md) for
 configuration, dashboards, queries and operations.

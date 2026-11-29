@@ -1,5 +1,15 @@
+(umami) {
+	# Umami tracker script and collection endpoint only; the Umami UI stays private.
+	@umami path /insights/script.js /insights/api/send
+	handle @umami {
+		uri strip_prefix /insights
+		reverse_proxy umami:3000
+	}
+}
+
 mnemo-hub.duckdns.org {
 	encode zstd gzip
+	import umami
 	reverse_proxy ui:80 {
 		header_up X-Real-IP {http.request.remote.host}
 	}
@@ -18,6 +28,7 @@ bluesbird-status.duckdns.org {
 
 pixle.duckdns.org {
 	encode zstd gzip
+	import umami
 
 	handle /api/* {
 		reverse_proxy host.docker.internal:18000

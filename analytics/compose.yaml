@@ -1,0 +1,74 @@
+name: vps-analytics
+
+# Umami usage analytics for Mnemo and Pixle, separate from monitoring/.
+# Caddy forwards only the tracker script and the collection endpoint
+# (/insights/* on the app domains). The Umami UI listens on the VPS loopback
+# interface only; use an SSH tunnel.
+
+x-defaults: &defaults
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+services:
+  umami:
+    <<: *defaults
+    image: ghcr.io/umami-software/umami:3.5.0
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      DATABASE_URL: postgresql://umami:${UMAMI_DB_PASSWORD:?Set UMAMI_DB_PASSWORD in analytics/.env}@db:5432/umami
+      APP_SECRET: ${UMAMI_APP_SECRET:?Set UMAMI_APP_SECRET in analytics/.env}
+      # A fixed secret salt: visitors stay recognisable across months, and the
+      # IP/browser hash cannot be recomputed without the secret.
+      SALT_ROTATION: ${UMAMI_SALT:?Set UMAMI_SALT in analytics/.env}
+    networks:
+      - db
+      # Caddy reaches the tracker endpoints as umami:3000.
+      - proxy
+    depends_on:
+      db:
+        condition: service_healthy
+    init: true
+    cap_drop:
+      - ALL
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:3000/api/heartbeat"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  db:
+    <<: *defaults
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${UMAMI_DB_PASSWORD:?Set UMAMI_DB_PASSWORD in analytics/.env}
+    volumes:
+      - umami_db:/var/lib/postgresql/data
+    networks:
+      - db
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U umami -d umami"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  db:
+    internal: true
+  proxy:
+    external: true
+    name: deploy_proxy
+
+volumes:
+  umami_db:

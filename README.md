@@ -119,3 +119,10 @@ Grafana admin password and the database exporters' passwords in
 role in both databases. The stack joins the Mnemo and Pixle networks, so deploy
 those apps first on a new host. See [monitoring/README.md](monitoring/README.md) for
 configuration, dashboards, queries and operations.
+
+## Analytics
+
+`analytics/` runs Umami for cookieless usage analytics of Mnemo and Pixle (DAU,
+MAU, returning users, D7 retention), separate from monitoring. Caddy exposes
+only the tracker under `/insights/` on the app domains; the Umami UI is reached
+through an SSH tunnel to `127.0.0.1:3001`. See [analytics/README.md](analytics/README.md).

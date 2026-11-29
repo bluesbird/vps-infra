@@ -11,17 +11,25 @@ if [ -f logging/.env ] && [ ! -f monitoring/.env ]; then
   echo "Moved logging/.env to monitoring/.env."
 fi
 
-# The monitoring stack's private settings stay on the VPS. Generate missing
-# passwords once; existing values are kept.
-for key in GRAFANA_ADMIN_PASSWORD MNEMO_PG_MONITOR_PASSWORD PIXLE_PG_MONITOR_PASSWORD; do
-  if ! grep -q "^$key=" monitoring/.env 2>/dev/null; then
-    (umask 077 && printf '%s=%s\n' "$key" \
-      "$(head -c 24 /dev/urandom | base64 | tr -d '/+=')" >> monitoring/.env)
-    echo "Added a generated $key to monitoring/.env."
-  fi
-done
+# Private settings stay on the VPS in each stack's .env. Generate missing
+# secrets once; existing values are kept.
+ensure_secrets() {
+  local file=$1 key
+  shift
+  for key in "$@"; do
+    if ! grep -q "^$key=" "$file" 2>/dev/null; then
+      (umask 077 && printf '%s=%s\n' "$key" \
+        "$(head -c 24 /dev/urandom | base64 | tr -d '/+=')" >> "$file")
+      echo "Added a generated $key to $file."
+    fi
+  done
+}
+ensure_secrets monitoring/.env GRAFANA_ADMIN_PASSWORD MNEMO_PG_MONITOR_PASSWORD PIXLE_PG_MONITOR_PASSWORD
+ensure_secrets analytics/.env UMAMI_DB_PASSWORD UMAMI_APP_SECRET UMAMI_SALT UMAMI_ADMIN_PASSWORD
 monitoring=(docker compose -f monitoring/compose.yaml)
 "${monitoring[@]}" config --quiet
+analytics=(docker compose -f analytics/compose.yaml)
+"${analytics[@]}" config --quiet
 for key in ALERT_EMAIL SMTP_HOST SMTP_USER SMTP_PASSWORD; do
   if ! grep -q "^$key=." monitoring/.env; then
     echo "Warning: $key is not set in monitoring/.env; alerts are not e-mailed." >&2
@@ -142,4 +150,14 @@ for app in mnemo pixle gateway; do
     *"\"$app\""*) ;;
     *) echo "Warning: Loki has no $app logs from the last 6 hours yet." >&2 ;;
   esac
+done
+
+# Analytics (Umami), last so a problem here blocks neither the gateway nor
+# monitoring. setup.py replaces the default admin password and creates the
+# Mnemo and Pixle websites.
+"${analytics[@]}" up -d --wait --wait-timeout 180
+python3 analytics/setup.py
+for url in https://mnemo-hub.duckdns.org/insights/script.js https://pixle.duckdns.org/insights/script.js; do
+  curl --fail --silent --show-error --output /dev/null \
+    --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 "$url"
 done

@@ -277,3 +277,51 @@ class MonitoringStackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def analytics_config():
+    environment = os.environ.copy()
+    for name in ("UMAMI_DB_PASSWORD", "UMAMI_APP_SECRET", "UMAMI_SALT"):
+        environment[name] = "compose-validation-only"
+    result = subprocess.run(
+        ["docker", "compose", "-f", str(ROOT / "analytics" / "compose.yaml"),
+         "config", "--format", "json"],
+        env=environment, check=True, capture_output=True, text=True,
+    )
+    return json.loads(result.stdout)
+
+
+class AnalyticsStackTests(unittest.TestCase):
+    def test_umami_ui_is_private_and_secrets_come_from_env(self):
+        config = analytics_config()
+        self.assertEqual(config["name"], "vps-analytics")
+        umami, db = config["services"]["umami"], config["services"]["db"]
+        self.assertRegex(umami["image"], r":\d+\.\d+\.\d+$")
+        self.assertEqual([(p["host_ip"], p["target"]) for p in umami["ports"]],
+                         [("127.0.0.1", 3000)])
+        self.assertNotIn("ports", db)
+        self.assertEqual(set(db["networks"]), {"db"})
+        self.assertTrue(config["networks"]["db"]["internal"])
+        self.assertEqual(config["networks"]["proxy"]["name"], "deploy_proxy")
+        environment = umami["environment"]
+        self.assertEqual(environment["SALT_ROTATION"], "compose-validation-only")
+        self.assertEqual(environment["APP_SECRET"], "compose-validation-only")
+        self.assertIn(":compose-validation-only@db:5432/umami", environment["DATABASE_URL"])
+        compose = (ROOT / "analytics" / "compose.yaml").read_text()
+        for name in ("UMAMI_DB_PASSWORD", "UMAMI_APP_SECRET", "UMAMI_SALT"):
+            self.assertIn(f"${{{name}:?", compose)
+
+    def test_caddy_forwards_only_the_tracker_to_umami(self):
+        caddyfile = (ROOT / "Caddyfile").read_text()
+        self.assertIn("@umami path /insights/script.js /insights/api/send", caddyfile)
+        self.assertEqual(caddyfile.count("reverse_proxy umami:3000"), 1)
+        self.assertEqual(caddyfile.count("import umami"), 2)
+
+    def test_setup_creates_both_websites_with_fixed_ids(self):
+        setup = (ROOT / "analytics" / "setup.py").read_text()
+        ids = re.findall(r'"id": "([0-9a-f-]{36})", "name": "(\w+)"', setup)
+        self.assertEqual([name for _, name in ids], ["Mnemo", "Pixle"])
+        deploy = (ROOT / "deploy.sh").read_text()
+        self.assertIn("python3 analytics/setup.py", deploy)
+        self.assertIn("ensure_secrets analytics/.env UMAMI_DB_PASSWORD UMAMI_APP_SECRET "
+                      "UMAMI_SALT UMAMI_ADMIN_PASSWORD", deploy)

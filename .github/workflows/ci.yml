@@ -23,7 +23,15 @@ jobs:
           docker run --rm --network none \
             --mount "type=bind,src=$PWD/Caddyfile,dst=/etc/caddy/Caddyfile,readonly" \
             caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-      - name: Validate logging and monitoring configuration
+      - name: Validate analytics configuration
+        env:
+          UMAMI_DB_PASSWORD: compose-validation-only
+          UMAMI_APP_SECRET: compose-validation-only
+          UMAMI_SALT: compose-validation-only
+        run: |
+          docker compose -f analytics/compose.yaml config --quiet
+          python3 -m py_compile analytics/setup.py
+      - name: Validate monitoring configuration
         env:
           GRAFANA_ADMIN_PASSWORD: compose-validation-only
           MNEMO_PG_MONITOR_PASSWORD: compose-validation-only
@@ -64,7 +72,7 @@ jobs:
           printf '%s\n' "$VPS_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
           chmod 600 "$HOME/.ssh/vps_deploy" "$HOME/.ssh/known_hosts"
 
-      - name: Deploy gateway and logging
+      - name: Deploy gateway, monitoring and analytics
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_SSH_USER }}
@@ -73,10 +81,12 @@ jobs:
           rsync -av -e "$ssh_command" \
             Caddyfile compose.yaml deploy.sh README.md \
             "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/"
-          # Mirror monitoring/ so renamed or removed files (e.g. Grafana
-          # provisioning) disappear on the VPS. The private .env stays.
-          rsync -av --delete --exclude=/.env -e "$ssh_command" \
-            monitoring/ "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/monitoring/"
+          # Mirror the stack directories so renamed or removed files disappear
+          # on the VPS. Their private .env files stay.
+          for stack in monitoring analytics; do
+            rsync -av --delete --exclude=/.env -e "$ssh_command" \
+              "$stack/" "$VPS_USER@$VPS_HOST:/home/mnemo-agent/vps-infra/$stack/"
+          done
           ssh -o BatchMode=yes -o IdentitiesOnly=yes \
             -i "$HOME/.ssh/vps_deploy" -p 22 \
             "$VPS_USER@$VPS_HOST" \

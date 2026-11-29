@@ -150,7 +150,9 @@ per-query percentiles would need `pg_stat_statements`.
 **Dashboards.** All five dashboards (Logs and the four below) are in the folder
 **VPS**, carry the tag `vps` and share a link bar that keeps the time range.
 Mnemo and Pixle also link to the Logs dashboard filtered to their app, so a
-peak in errors leads straight to the log lines of that time.
+peak in errors leads straight to the log lines of that time. The four metrics
+dashboards are generated: edit `grafana/generate_dashboards.py` and run it
+with `python3`; a test fails if the JSON is out of date.
 
 | Dashboard | Content |
 | --- | --- |
@@ -214,6 +216,7 @@ docker compose restart prometheus  # reload a changed prometheus.yml
 | `grafana/provisioning/` | Loki (`uid: loki`) and Prometheus (`uid: prometheus`) datasources, dashboard provider |
 | `grafana/provisioning/alerting/` | Alert rules and the e-mail contact point, see [Alerting](#alerting) |
 | `grafana/dashboards/` | Logs, Overview, VPS, Mnemo and Pixle dashboards (read-only in the UI) |
+| `grafana/generate_dashboards.py` | Source of the four metrics dashboards |
 | `logging/.env` on the VPS only | Private settings, see below |
 
 Variables in `logging/.env`:

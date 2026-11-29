@@ -1,6 +1,6 @@
 # VPS infrastructure
 
-Infrastructure as code for a single Contabo VPS that hosts my projects
+Configuration as code for a single Contabo VPS that hosts my projects
 [**Mnemo**](https://mnemo-hub.duckdns.org) (AI knowledge hub),
 [**Pixle**](https://pixle.duckdns.org) (daily photo-mosaic game) and the
 [**Bluesbird**](https://bluesbird.duckdns.org) website. This repository runs everything *around* the apps: the

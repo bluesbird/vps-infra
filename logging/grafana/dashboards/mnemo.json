@@ -692,7 +692,7 @@
     },
     {
       "type": "row",
-      "title": "Knowledge service internals",
+      "title": "AI usage (Groq, both services)",
       "collapsed": false,
       "panels": [],
       "id": 12,
@@ -705,8 +705,8 @@
     },
     {
       "type": "timeseries",
-      "title": "AI calls (Groq)",
-      "description": "Chat model calls per minute (note summaries). `none` = success; other values name the exception.",
+      "title": "AI calls",
+      "description": "Chat model calls per minute: note summaries (knowledge-service) and chat answers (rag-service). `none` = success; otherwise the exception, `http_429` = quota.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -718,8 +718,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (error) (rate(gen_ai_client_operation_seconds_count{app=\"mnemo\", service=\"knowledge-service\"}[$__rate_interval])) * 60",
-          "legendFormat": "{{error}}",
+          "expr": "sum by (service, error) (rate(gen_ai_client_operation_seconds_count{app=\"mnemo\", gen_ai_system!=\"ollama\"}[$__rate_interval])) * 60",
+          "legendFormat": "{{service}} {{error}}",
           "range": true
         }
       ],
@@ -756,7 +756,7 @@
     },
     {
       "type": "timeseries",
-      "title": "AI call duration",
+      "title": "AI call duration (avg)",
       "description": "",
       "datasource": {
         "type": "prometheus",
@@ -769,18 +769,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(rate(gen_ai_client_operation_seconds_sum{app=\"mnemo\", service=\"knowledge-service\"}[$__rate_interval])) / sum(rate(gen_ai_client_operation_seconds_count{app=\"mnemo\", service=\"knowledge-service\"}[$__rate_interval]))",
-          "legendFormat": "avg",
-          "range": true
-        },
-        {
-          "refId": "B",
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "expr": "max(gen_ai_client_operation_seconds_max{app=\"mnemo\", service=\"knowledge-service\"})",
-          "legendFormat": "max (recent)",
+          "expr": "sum by (service) (rate(gen_ai_client_operation_seconds_sum{app=\"mnemo\", gen_ai_system!=\"ollama\"}[$__rate_interval])) / sum by (service) (rate(gen_ai_client_operation_seconds_count{app=\"mnemo\", gen_ai_system!=\"ollama\"}[$__rate_interval]))",
+          "legendFormat": "{{service}}",
           "range": true
         }
       ],
@@ -818,7 +808,7 @@
     {
       "type": "timeseries",
       "title": "AI tokens",
-      "description": "Tokens per hour sent to (input) and received from (output) the AI provider; counts against the shared Groq quota.",
+      "description": "Tokens per hour sent to (input) and received from (output) Groq. Stacked, the top line is the total that counts against the shared quota.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -830,8 +820,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (gen_ai_token_type) (rate(gen_ai_client_token_usage_total{app=\"mnemo\", service=\"knowledge-service\", gen_ai_token_type!=\"total\"}[$__rate_interval])) * 3600",
-          "legendFormat": "{{gen_ai_token_type}}",
+          "expr": "sum by (service, gen_ai_token_type) (rate(gen_ai_client_token_usage_total{app=\"mnemo\", gen_ai_system!=\"ollama\", gen_ai_token_type!=\"total\"}[$__rate_interval])) * 3600",
+          "legendFormat": "{{service}} {{gen_ai_token_type}}",
           "range": true
         }
       ],
@@ -870,9 +860,22 @@
       }
     },
     {
+      "type": "row",
+      "title": "Internals",
+      "collapsed": false,
+      "panels": [],
+      "id": 16,
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
       "type": "timeseries",
       "title": "Outbox events to RabbitMQ",
-      "description": "Note events sent to RabbitMQ. Failed sends stay in the outbox and are retried.",
+      "description": "Knowledge service: note events sent to RabbitMQ. Failed sends stay in the outbox and are retried.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -942,18 +945,69 @@
           "sort": "desc"
         }
       },
-      "id": 16,
+      "id": 17,
       "gridPos": {
         "x": 0,
-        "y": 38,
-        "w": 8,
+        "y": 39,
+        "w": 6,
+        "h": 8
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Dead-letter queue",
+      "description": "RAG service: note events it gave up on. The index is repaired by reconciliation, but purge the queue once the cause is fixed. Read every 15 minutes.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "max(rag_dead_letter_messages{app=\"mnemo\"})",
+          "legendFormat": "messages",
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "custom": {
+            "fillOpacity": 10,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "spanNulls": false
+          },
+          "min": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 18,
+      "gridPos": {
+        "x": 6,
+        "y": 39,
+        "w": 6,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "DB connection pool",
-      "description": "HikariCP pool of 10 connections. `waiting` above 0 means requests wait for a free connection.",
+      "description": "Knowledge service: HikariCP pool of 10 connections. `waiting` above 0 means requests wait for a free connection.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1003,18 +1057,18 @@
           "sort": "desc"
         }
       },
-      "id": 17,
+      "id": 19,
       "gridPos": {
-        "x": 8,
-        "y": 38,
-        "w": 8,
+        "x": 12,
+        "y": 39,
+        "w": 6,
         "h": 8
       }
     },
     {
       "type": "timeseries",
       "title": "Warning and error log lines",
-      "description": "Use the Mnemo logs link at the top to read them.",
+      "description": "Knowledge service. Use the Mnemo logs link at the top to read them.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -1054,11 +1108,11 @@
           "sort": "desc"
         }
       },
-      "id": 18,
+      "id": 20,
       "gridPos": {
-        "x": 16,
-        "y": 38,
-        "w": 8,
+        "x": 18,
+        "y": 39,
+        "w": 6,
         "h": 8
       }
     }

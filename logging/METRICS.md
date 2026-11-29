@@ -44,20 +44,27 @@ both services; the Mnemo dashboard also shows them per service and per endpoint.
 | DB connections by state | Active, idle and idle-in-transaction connections; many `idle in transaction` connections hint at transactions left open | `pg_stat_activity_count` by `state` | – |
 | DB time per transaction | Average time PostgreSQL spends executing statements per transaction. An approximation, not a percentile; opening connections slightly lowers it. | Rate of `pg_stat_database_active_time_seconds_total` ÷ rate of committed + rolled-back transactions | 0.1 s / 0.5 s |
 
-### Knowledge service internals
+### AI usage (Groq, both services)
 
-Spring Boot metrics the Knowledge service exports anyway, in their own
-section at the bottom of the Mnemo dashboard. They cover only the Knowledge
-service; the RAG service's AI calls are not measured.
+Both services call Groq: the Knowledge service for note summaries (measured by
+Spring AI), the RAG service for chat answers (measured in its Groq client). They
+use the same metric names, so the panels show both services together and the
+shared quota at a glance. Ollama, used only in local development, is excluded.
 
 | Metric | Meaning | Calculation |
 | --- | --- | --- |
-| AI calls (Groq) | Chat model calls per minute (note summaries), split by result: `none` = success, otherwise the exception name | Rate of `gen_ai_client_operation_seconds_count` by `error` |
-| AI call duration | Average and recent maximum duration of a chat model call | `…_sum` ÷ `…_count`; `gen_ai_client_operation_seconds_max` |
-| AI tokens | Input and output tokens per hour; they count against the shared Groq quota | Rate of `gen_ai_client_token_usage_total` by token type |
-| Outbox events to RabbitMQ | Note events published per minute, and those that failed, were not acknowledged or could not be routed; failed ones stay in the outbox and are retried | Rates of `rabbitmq_*published_total` |
-| DB connection pool | Connections of the 10-connection pool in use, and requests waiting for one; waiting above 0 means the pool is too small or queries are slow | `hikaricp_connections_active`, `hikaricp_connections_pending` |
-| Warning and error log lines | Log lines per minute at these levels; the Mnemo logs link shows them | Rate of `logback_events_total` |
+| AI calls | Chat model calls per minute per service, split by result: `none` = success, `http_429` = quota used up, otherwise the exception name | Rate of `gen_ai_client_operation_seconds_count` by `service`, `error` |
+| AI call duration (avg) | Average duration of a chat model call per service | `…_sum` ÷ `…_count` |
+| AI tokens | Input and output tokens per hour per service, stacked; the top line is what counts against the Groq quota | Rate of `gen_ai_client_token_usage_total` by `service`, token type |
+
+### Internals
+
+| Metric | Service | Meaning | Calculation |
+| --- | --- | --- | --- |
+| Outbox events to RabbitMQ | Knowledge | Note events published per minute, and those that failed, were not acknowledged or could not be routed; failed ones stay in the outbox and are retried | Rates of `rabbitmq_*published_total` |
+| Dead-letter queue | RAG | Note events the RAG service gave up on. Reconciliation repairs the index, but the queue must be purged once the cause is fixed. Updated every 15 minutes, with each reconciliation | `rag_dead_letter_messages` |
+| DB connection pool | Knowledge | Connections of the 10-connection pool in use, and requests waiting for one; waiting above 0 means the pool is too small or queries are slow | `hikaricp_connections_active`, `hikaricp_connections_pending` |
+| Warning and error log lines | Knowledge | Log lines per minute at these levels; the Mnemo logs link shows them | Rate of `logback_events_total` |
 
 ## Pixle
 
@@ -82,5 +89,5 @@ also shows p95 per endpoint. The static frontend is not measured.
   1, 2.5, 5, 10, 30 s), so it is accurate to roughly the bucket size.
 - Counters restart at zero when a service restarts; `rate()` accounts for that.
 - The gateway (Caddy, Uptime Kuma) has logs but no metrics.
-- Five of these metrics also drive e-mail alerts (disk, memory, CPU, targets
-  down, 5xx rate); see "Alerting" in [README.md](README.md).
+- Six of these metrics also drive e-mail alerts (disk, memory, CPU, targets
+  down, 5xx rate, dead letters); see "Alerting" in [README.md](README.md).

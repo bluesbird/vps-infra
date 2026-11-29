@@ -164,3 +164,35 @@ groups:
               expression: A
               conditions:
                 - evaluator: { type: gt, params: [5] }
+
+      # The RAG service reads the queue depth at each reconciliation (every 15 minutes).
+      - uid: mnemo-dead-letters
+        title: Mnemo dead letters
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ printf "%.0f" .Values.A.Value }} note events are in the RAG service dead-letter queue.'
+          description: >-
+            The RAG service gave up on these events; reconciliation repairs the
+            index. Find the cause in the rag-service logs, then purge the queue
+            (see "Outbox and index recovery" in Mnemo's deploy/README.md).
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: max(rag_dead_letter_messages{app="mnemo"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }

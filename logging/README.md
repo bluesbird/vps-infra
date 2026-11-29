@@ -264,7 +264,7 @@ collectors the dashboards need. The stack's own container logs are capped at
 
 ## Alerting
 
-Grafana evaluates five rules every minute and e-mails you when one fires and
+Grafana evaluates six rules every minute and e-mails you when one fires and
 when it resolves. Still-firing alerts are e-mailed again every 12 hours.
 Alerts with the same name and app arrive in one e-mail.
 
@@ -275,6 +275,7 @@ Alerts with the same name and app arrive in one e-mail.
 | VPS CPU high | CPU usage above 90 % for 15 minutes | warning |
 | Metrics target down | A Prometheus target (app, exporter) cannot be scraped for 5 minutes; this is how a crashed app shows up | critical |
 | App 5xx error rate high | More than 5 % of an app's requests fail with 5xx over 10 minutes, with at least 10 requests | warning |
+| Mnemo dead letters | The RAG service's dead-letter queue holds messages | warning |
 
 **Set up e-mail** once, on the VPS:
 

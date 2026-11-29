@@ -176,6 +176,7 @@ class LoggingStackTests(unittest.TestCase):
         rules = (alerting / "rules.yaml").read_text()
         self.assertEqual(re.findall(r"^\s+- uid: (\S+)", rules, re.M), [
             "vps-disk-full", "vps-memory-high", "vps-cpu-high", "target-down", "app-error-rate",
+            "mnemo-dead-letters",
         ])
         # Grafana expands $VARIABLES in provisioning files; templates must not use them.
         rule_lines = [line for line in rules.splitlines() if not line.lstrip().startswith("#")]

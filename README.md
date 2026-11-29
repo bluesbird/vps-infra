@@ -1,128 +1,136 @@
-# VPS gateway
+# VPS infrastructure
 
-Caddy routes HTTPS traffic to Mnemo, Pixle, and the static Bluesbird website.
-This stack owns ports 80/443 and TLS certificate storage. It does not build,
-start, or update the applications or website.
+Infrastructure as code for a single Contabo VPS that hosts my projects
+[**Mnemo**](https://mnemo-hub.duckdns.org) (AI knowledge hub),
+[**Pixle**](https://pixle.duckdns.org) (daily photo-mosaic game) and the
+[**Bluesbird**](https://bluesbird.duckdns.org) website. This repository runs everything *around* the apps: the
+HTTPS gateway, uptime checks, logs, metrics and alerting, and privacy-friendly
+usage analytics. Every push is validated and deployed by GitHub Actions.
 
-| Route | Destination |
-| --- | --- |
-| `mnemo-hub.duckdns.org` | Mnemo UI on `deploy_proxy`, port 80 |
-| `bluesbird.duckdns.org` | Static files in `/srv/bluesbird/website` |
-| `pixle.duckdns.org/api/*` | Pixle API on host port 18000 |
-| `pixle.duckdns.org/puzzles/*` | `/srv/pixle/puzzles/public`, with `/puzzles/` stripped |
-| Other Pixle paths | Pixle frontend on host port 18080 |
-| `bluesbird-status.duckdns.org` | Uptime Kuma on `deploy_proxy`, port 3001 |
+| Function | Tools | Reachable at |
+| --- | --- | --- |
+| HTTPS gateway, automatic TLS | Caddy | Public: app domains |
+| Uptime checks and status page | Uptime Kuma | Public: [status page](https://bluesbird-status.duckdns.org/status/default) |
+| Central logging | Grafana Alloy, Loki | Grafana, via SSH tunnel |
+| Metrics and dashboards | Prometheus, node-exporter, postgres-exporter, Spring Boot Actuator, FastAPI instrumentator | Grafana, via SSH tunnel |
+| Alerting | Grafana alert rules, e-mail | Inbox |
+| Usage analytics (DAU, MAU, retention) | Umami | Umami, via SSH tunnel |
+| CI/CD | GitHub Actions, `deploy.sh` | Every push to `main` |
+
+## Architecture
+
+![Architecture: Caddy routes visitors to the apps; Prometheus, Alloy, Loki and Grafana monitor them; Umami counts visits; GitHub Actions deploys over SSH](docs/assets/architecture.png)
+
+Three independent Compose projects share one Docker network for Caddy:
+
+- **Gateway** (`compose.yaml`, `Caddyfile`): Caddy and Uptime Kuma.
+- **Monitoring** (`monitoring/`): logs, metrics, dashboards and alerts.
+- **Analytics** (`analytics/`): Umami with its own PostgreSQL.
+
+The apps themselves are deployed from their own repositories.
+
+## What it looks like
+
+**Public status page** (Uptime Kuma): availability of every app and service,
+live at [bluesbird-status.duckdns.org/status/default](https://bluesbird-status.duckdns.org/status/default).
+
+<p align="center"><img src="docs/assets/uptime-kuma-status-page.png" alt="Uptime Kuma status page" width="600"></p>
+
+**Metrics** (Grafana): request rate, 5xx rate and p95 response time per
+service and endpoint, PostgreSQL connections and query time. Overview, VPS
+and Pixle dashboards look alike; the Mnemo dashboard also tracks AI usage
+(Groq calls and tokens) and its event pipeline.
+
+![Grafana Mnemo dashboard](docs/assets/grafana-mnemo-metrics.png)
+
+**Logs** (Grafana, Loki): every container's logs in one place, filterable by
+app, service, level and text, with levels parsed from JSON and plain-text
+formats.
+
+<p align="center"><img src="docs/assets/grafana-logs.png" alt="Grafana logs dashboard" width="720"></p>
+
+**Usage analytics** (Umami): visitors per app without cookies, plus a
+retention report for returning users and D7 retention.
+
+<p align="center"><img src="docs/assets/umami-pixle-overview.png" alt="Umami overview for Pixle" width="560"></p>
+
+## Highlights
+
+- **One p95 across Java and Python.** Spring Boot and FastAPI services export
+  identical latency buckets, so a single Prometheus query gives an app's p95.
+- **Shared AI quota at a glance.** Both Mnemo services report their Groq calls
+  and tokens under the same OpenTelemetry metric names, one from Spring AI,
+  one from a few lines of Python.
+- **No Docker socket in the log collector.** Alloy reads container logs
+  through a proxy that only allows `GET` on containers and networks.
+- **Admin UIs are not on the internet.** Grafana and Umami are reached by SSH
+  tunnel; Caddy forwards only the two Umami tracker endpoints.
+- **A test guards the privacy policy.** The website promises no access logs,
+  so CI fails if the Caddyfile gains a `log` directive.
+- **Dashboards as code.** A Python script generates the Grafana dashboards; a
+  test fails if the JSON drifts from it.
+
+## Repository layout
+
+```text
+.
+├── Caddyfile, compose.yaml   Gateway: Caddy and Uptime Kuma
+├── deploy.sh                 Validates, deploys and checks all stacks on the VPS
+├── monitoring/               Alloy, Loki, Prometheus, exporters, Grafana (dashboards, alerts)
+├── analytics/                Umami and its setup script
+├── tests/                    Configuration tests (run in CI)
+├── docs/assets/              Screenshots
+└── .github/workflows/ci.yml  Validate on every push, deploy on main
+```
+
+Details: [monitoring/README.md](monitoring/README.md),
+[analytics/README.md](analytics/README.md), [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Deploy
 
-`.github/workflows/ci.yml` validates every push and pull request. On `main`
-its **Deploy to VPS** job then connects to the VPS over SSH, copies the reviewed
-configuration into `/home/mnemo-agent/vps-infra`, and runs `deploy.sh`. The
-website files themselves remain deployed from the `bluesbird-website`
-repository.
+Pushes to `main` run CI: the `validate` job checks everything, then `deploy`
+copies the configuration to `/home/mnemo-agent/vps-infra` over SSH and runs
+`deploy.sh`. The script deploys the gateway first and checks Mnemo, Pixle and
+the Bluesbird pages over HTTPS, then deploys monitoring and analytics, so a
+problem there never blocks the gateway. A failed check fails the run; there
+is no automatic rollback (revert the commit instead). One-time setup and
+secrets: [DEPLOYMENT.md](DEPLOYMENT.md).
 
-For manual deployment, copy the changed `Caddyfile`, `compose.yaml`,
-`deploy.sh`, and `monitoring/` into `/home/mnemo-agent/vps-infra` and run:
-
-```sh
-bash deploy.sh
-```
-
-Until a Git remote is configured, copy the changed files into that directory
-and run `bash deploy.sh`. Never copy private keys or certificate data into Git.
-
-Before running the gateway deployment, publish the static
-[`bluesbird-website`](https://github.com/bluesbird/bluesbird-website) files to
-`/srv/bluesbird/website` as described in that repository's README. The
-deployment script rejects a missing `index.html`.
-
-The script validates the configuration, starts Caddy and Uptime Kuma, and
-checks Mnemo, Pixle, and all Bluesbird legal pages over HTTPS. It then starts
-the monitoring stack (see below). Both apps must already be running and the
-website must be published. A failed check returns a nonzero exit status;
-inspect `docker compose logs --tail 100 caddy`. There is no automatic rollback.
-
-## Automatic deployment
-
-See [DEPLOYMENT.md](DEPLOYMENT.md) for VPS, SSH key, GitHub environment, secret,
-rollback, and troubleshooting setup. The workflow never copies secrets into Git.
-
-Mnemo joins the external `deploy_proxy` network. Caddy uses `172.30.0.2`;
-Mnemo's Nginx trusts only that address for client-IP forwarding. Dynamic
-addresses come from `172.30.0.128/25`, which excludes Caddy's address.
-`deploy.sh` creates the network if absent and rejects an incompatible network.
-Neither application's deployment should create or remove it.
-
-Pixle continues to use host ports 18000 and 18080. Keep the host/provider
-firewall restrictive; those ports are for the gateway, not direct public use.
-Pixle's deployment publishes images into `/srv/pixle/puzzles/public`.
-The Pixle deployment user must own that directory. It must not be a directory
-inside either application checkout.
-
-The external network and volumes retain their historical `deploy_*` names
-to reuse the existing network and certificates. They are no longer managed
-by Mnemo. Do not remove `deploy_caddy_data`, `deploy_caddy_config`, or
-`deploy_proxy` when updating an app.
-
-## First setup on another host
-
-Install Docker Compose and curl, point all three domains to the host, and
-permit inbound ports 80/443. Create `/srv/pixle/puzzles/public` with ownership
-for the Pixle deployment user and publish the Bluesbird site to
-`/srv/bluesbird/website`. Run `bash deploy.sh` once to create the network and
-volumes, then deploy the apps and run it again to pass the HTTPS checks. Do not
-run a second gateway on ports 80/443.
-
-## Checks
+Run the configuration tests locally (needs the Docker Compose CLI, not a
+running daemon):
 
 ```sh
 python3 -m unittest discover -s tests
 ```
 
-The configuration checks require the Docker Compose CLI, but not a running
-Docker daemon. The CI workflow also validates the Caddyfile with Caddy.
+## Gateway reference
 
-## Uptime monitoring
+| Route | Destination |
+| --- | --- |
+| `mnemo-hub.duckdns.org` | Mnemo UI on `deploy_proxy`, port 80 |
+| `pixle.duckdns.org/api/*` | Pixle API on host port 18000 |
+| `pixle.duckdns.org/puzzles/*` | `/srv/pixle/puzzles/public`, with `/puzzles/` stripped |
+| Other Pixle paths | Pixle frontend on host port 18080 |
+| `/insights/script.js`, `/insights/api/send` on both app domains | Umami tracker |
+| `bluesbird.duckdns.org` | Static files in `/srv/bluesbird/website` |
+| `bluesbird-status.duckdns.org` | Uptime Kuma on `deploy_proxy`, port 3001 |
 
-Uptime Kuma runs next to Caddy at `https://bluesbird-status.duckdns.org` and
-checks the public URLs. Create the admin account right after the first deploy,
-before anyone else can, and turn on 2FA. Its data lives in the
-`vps-infra_uptime_kuma_data` volume.
+- **Shared network:** `deploy_proxy` (`172.30.0.0/24`) connects Caddy to the
+  apps. Caddy has the fixed address `172.30.0.2`, the only one Mnemo's nginx
+  trusts for client IPs; other containers get addresses from
+  `172.30.0.128/25`. `deploy.sh` creates the network and refuses an
+  incompatible one. The network and Caddy's certificate volumes keep their
+  historical `deploy_*` names; never remove them when updating an app.
+- **Pixle** publishes host ports 18000 and 18080 for Caddy only; keep the
+  firewall closed for them. Its deployment publishes puzzle images to
+  `/srv/pixle/puzzles/public`.
+- **Bluesbird website** files come from the separate `bluesbird-website`
+  repository and must exist in `/srv/bluesbird/website` before deploying.
+- **Uptime Kuma** cannot report the VPS itself being down; an external free
+  check on `https://mnemo-hub.duckdns.org/` covers that. Its data lives in
+  `vps-infra_uptime_kuma_data`.
 
-Because Kuma runs on the same VPS, it cannot report the VPS itself being down.
-An external free check on `https://mnemo-hub.duckdns.org/` covers that.
-
-## Logging and monitoring
-
-`monitoring/` is a separate Compose project (`vps-logging`) for logs and metrics,
-shown in one Grafana:
-
-- **Logs:** Grafana Alloy reads the container logs of Mnemo, Pixle and this
-  gateway (Caddy, Uptime Kuma) from the Docker API through a read-only socket
-  proxy and stores them in Loki for 30 days. Caddy keeps no visitor access logs.
-- **Metrics:** Prometheus keeps 15 days of host CPU, memory and disk
-  (node-exporter); request rate, 5xx rate and p95 response time of Mnemo and
-  Pixle (Spring Boot Actuator, FastAPI instrumentator); and PostgreSQL
-  connections and time per transaction (postgres-exporter). Dashboards:
-  Overview, VPS, Mnemo, Pixle.
-
-Grafana is not routed through Caddy; it listens on `127.0.0.1:3000` on the VPS
-and is reached through an SSH tunnel:
-
-```sh
-ssh -N -L 3000:127.0.0.1:3000 mnemo-agent@<vps-host>
-```
-
-`deploy.sh` deploys the stack after the gateway checks pass. It generates the
-Grafana admin password and the database exporters' passwords in
-`monitoring/.env`, which stays on the VPS, and maintains a read-only `monitoring`
-role in both databases. The stack joins the Mnemo and Pixle networks, so deploy
-those apps first on a new host. See [monitoring/README.md](monitoring/README.md) for
-configuration, dashboards, queries and operations.
-
-## Analytics
-
-`analytics/` runs Umami for cookieless usage analytics of Mnemo and Pixle (DAU,
-MAU, returning users, D7 retention), separate from monitoring. Caddy exposes
-only the tracker under `/insights/` on the app domains; the Umami UI is reached
-through an SSH tunnel to `127.0.0.1:3001`. See [analytics/README.md](analytics/README.md).
+**New host:** install Docker Compose and curl, point the domains to the host,
+open ports 80/443, create `/srv/pixle/puzzles/public` and publish the website.
+Run `bash deploy.sh` once (it creates the shared network and stops because the
+apps are missing), deploy Mnemo and Pixle, then run it again.

@@ -51,6 +51,8 @@ password in the UI, update `UMAMI_ADMIN_PASSWORD` too. Data lives in the volume
 
 ## Reading the numbers
 
+<p align="center"><img src="../docs/assets/umami-pixle-overview.png" alt="Umami overview for Pixle" width="560"></p>
+
 Open the website (Mnemo or Pixle) in Umami:
 
 | Metric | Where |

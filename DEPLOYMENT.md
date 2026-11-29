@@ -16,7 +16,7 @@ these secrets, and protect `main`:
 
 | Secret | Value |
 | --- | --- |
-| `VPS_HOST` | `13.140.170.196` |
+| `VPS_HOST` | The VPS's IP address or hostname |
 | `VPS_SSH_USER` | `mnemo-agent` |
 | `VPS_SSH_KEY` | Private deploy key |
 | `VPS_SSH_KNOWN_HOSTS` | The VPS's `ssh-ed25519` host key line, verified against `/etc/ssh/ssh_host_ed25519_key.pub` on the server |

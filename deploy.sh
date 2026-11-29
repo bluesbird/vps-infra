@@ -16,6 +16,11 @@ for key in GRAFANA_ADMIN_PASSWORD MNEMO_PG_MONITOR_PASSWORD PIXLE_PG_MONITOR_PAS
 done
 logging=(docker compose -f logging/compose.yaml)
 "${logging[@]}" config --quiet
+for key in ALERT_EMAIL SMTP_HOST SMTP_USER SMTP_PASSWORD; do
+  if ! grep -q "^$key=." logging/.env; then
+    echo "Warning: $key is not set in logging/.env; alerts are not e-mailed." >&2
+  fi
+done
 
 if [ -z "$(docker network ls --filter 'name=^deploy_proxy$' --format '{{.Name}}')" ]; then
   docker network create --subnet 172.30.0.0/24 --ip-range 172.30.0.128/25 deploy_proxy

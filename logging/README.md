@@ -100,6 +100,8 @@ outside the container, such as Uptime Kuma's or the deploy script's, are kept.
 
 ## What is collected: metrics
 
+[METRICS.md](METRICS.md) describes every dashboard metric per app.
+
 | Area | Metric | Source |
 | --- | --- | --- |
 | VPS | CPU, memory, disk usage | node-exporter (`cpu`, `meminfo`, `filesystem` collectors only) |
@@ -210,6 +212,7 @@ docker compose restart prometheus  # reload a changed prometheus.yml
 | `loki/loki.yaml` | Log storage, retention, ingestion limits |
 | `prometheus/prometheus.yml` | Scrape targets and interval |
 | `grafana/provisioning/` | Loki (`uid: loki`) and Prometheus (`uid: prometheus`) datasources, dashboard provider |
+| `grafana/provisioning/alerting/` | Alert rules and the e-mail contact point, see [Alerting](#alerting) |
 | `grafana/dashboards/` | Logs, Overview, VPS, Mnemo and Pixle dashboards (read-only in the UI) |
 | `logging/.env` on the VPS only | Private settings, see below |
 
@@ -224,6 +227,10 @@ Variables in `logging/.env`:
 | `PIXLE_COMPOSE_PROJECT` | `pixle` | Compose project collected as `app="pixle"` |
 | `GATEWAY_COMPOSE_PROJECT` | `vps-infra` | Compose project collected as `app="gateway"` |
 | `LOG_ENVIRONMENT` | `production` | Value of the `environment` label |
+| `ALERT_EMAIL` | none | Recipient of alert e-mails |
+| `SMTP_HOST` | none | SMTP server as `host:port`, e.g. `smtp.gmail.com:587` |
+| `SMTP_USER`, `SMTP_PASSWORD` | none | SMTP login |
+| `SMTP_FROM` | `SMTP_USER` | Sender address |
 
 The Prometheus targets use the apps' container names (`deploy-…-1`,
 `pixle-…-1`) and the exporters connect to the service `db`. Update
@@ -254,6 +261,42 @@ and Grafana, 256 MiB for Alloy and 64 MiB each for the proxy and the three
 exporters. Prometheus scrapes every 30 seconds, and the exporters run only the
 collectors the dashboards need. The stack's own container logs are capped at
 3 × 10 MB each.
+
+## Alerting
+
+Grafana evaluates five rules every minute and e-mails you when one fires and
+when it resolves. Still-firing alerts are e-mailed again every 12 hours.
+Alerts with the same name and app arrive in one e-mail.
+
+| Rule | Fires when | Severity |
+| --- | --- | --- |
+| VPS disk almost full | `/` is more than 85 % full for 10 minutes | critical |
+| VPS memory high | Memory usage above 90 % for 15 minutes | warning |
+| VPS CPU high | CPU usage above 90 % for 15 minutes | warning |
+| Metrics target down | A Prometheus target (app, exporter) cannot be scraped for 5 minutes; this is how a crashed app shows up | critical |
+| App 5xx error rate high | More than 5 % of an app's requests fail with 5xx over 10 minutes, with at least 10 requests | warning |
+
+**Set up e-mail** once, on the VPS:
+
+1. Add the settings to `/home/mnemo-agent/vps-infra/logging/.env`. For Gmail,
+   create an app password (Google account → Security → 2-Step Verification
+   → App passwords):
+
+   ```sh
+   ALERT_EMAIL=you@example.com
+   SMTP_HOST=smtp.gmail.com:587
+   SMTP_USER=you@gmail.com
+   SMTP_PASSWORD=<app password>
+   ```
+
+2. Run `bash deploy.sh` again, or `docker compose up -d grafana` in `logging/`.
+3. Test it: **Alerting → Contact points → email → Test**.
+
+Without these settings Grafana still evaluates the rules and lists firing
+alerts under **Alerting → Alert rules**; `deploy.sh` prints a warning for
+each missing value. The rules are provisioned from files and cannot be edited
+in the UI; change `grafana/provisioning/alerting/rules.yaml` instead. To mute
+an alert temporarily, create a silence under **Alerting → Silences**.
 
 ## Access Grafana
 
@@ -376,7 +419,9 @@ FastAPI instrumentator uses `handler` and status classes (`5xx`).
   zero when an app restarts (`rate()` handles that).
 - The stack needs the Mnemo and Pixle networks; deploy both apps first on a new
   host.
-- No alerting is configured.
+- Alerts are only as available as Grafana itself: if the VPS is down, no
+  alert e-mail is sent. The external uptime check on `mnemo-hub.duckdns.org`
+  (see the main README) covers that case.
 
 ## Adding another application
 

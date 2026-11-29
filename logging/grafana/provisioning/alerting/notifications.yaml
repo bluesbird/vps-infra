@@ -1,0 +1,22 @@
+# Where alerts go: one e-mail contact point for everything. ALERT_EMAIL and
+# the SMTP settings come from logging/.env (see README.md, "Alerting").
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: email
+    receivers:
+      - uid: email
+        type: email
+        settings:
+          addresses: ${ALERT_EMAIL}
+          singleEmail: true
+
+policies:
+  - orgId: 1
+    receiver: email
+    group_by: [alertname, app, job]
+    group_wait: 30s
+    group_interval: 5m
+    # A still-firing alert is e-mailed again twice a day.
+    repeat_interval: 12h

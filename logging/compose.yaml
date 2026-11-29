@@ -238,6 +238,16 @@ services:
       GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
       GF_NEWS_NEWS_FEED_ENABLED: "false"
       GF_LOG_MODE: console
+      # Alert e-mails (provisioning/alerting). Without SMTP_HOST, alerts are
+      # only shown in Grafana. Grafana refuses to start with an empty address,
+      # hence the placeholder.
+      ALERT_EMAIL: ${ALERT_EMAIL:-alerts-not-configured@localhost}
+      GF_SMTP_ENABLED: "true"
+      GF_SMTP_HOST: ${SMTP_HOST:-}
+      GF_SMTP_USER: ${SMTP_USER:-}
+      GF_SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      GF_SMTP_FROM_ADDRESS: ${SMTP_FROM:-${SMTP_USER:-}}
+      GF_SMTP_FROM_NAME: VPS monitoring
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/etc/grafana/dashboards:ro

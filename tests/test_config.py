@@ -162,7 +162,25 @@ class LoggingStackTests(unittest.TestCase):
                                   / f"{dashboard}.json").read_text())
             self.assertEqual(content["tags"], ["vps", "metrics"])
             for panel in content["panels"]:
-                self.assertEqual(panel["datasource"]["uid"], "prometheus", panel["title"])
+                if panel["type"] != "row":
+                    self.assertEqual(panel["datasource"]["uid"], "prometheus", panel["title"])
+
+    def test_alerting_is_provisioned_and_never_breaks_grafana(self):
+        config = logging_config()
+        environment = config["services"]["grafana"]["environment"]
+        # Grafana refuses to start when the contact point has no address.
+        self.assertTrue(environment["ALERT_EMAIL"])
+        alerting = LOGGING / "grafana" / "provisioning" / "alerting"
+        notifications = (alerting / "notifications.yaml").read_text()
+        self.assertIn("addresses: ${ALERT_EMAIL}", notifications)
+        rules = (alerting / "rules.yaml").read_text()
+        self.assertEqual(re.findall(r"^\s+- uid: (\S+)", rules, re.M), [
+            "vps-disk-full", "vps-memory-high", "vps-cpu-high", "target-down", "app-error-rate",
+        ])
+        # Grafana expands $VARIABLES in provisioning files; templates must not use them.
+        rule_lines = [line for line in rules.splitlines() if not line.lstrip().startswith("#")]
+        self.assertNotIn("$", "\n".join(rule_lines))
+        self.assertIn("datasourceUid: prometheus", rules)
 
     def test_dashboards_share_navigation_and_link_to_app_logs(self):
         dashboards = {path.stem: json.loads(path.read_text())

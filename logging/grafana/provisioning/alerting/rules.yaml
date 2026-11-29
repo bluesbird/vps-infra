@@ -1,0 +1,166 @@
+# Alert rules, evaluated by Grafana every minute. Notifications go to the
+# contact point in notifications.yaml.
+# Grafana expands $VARIABLES in provisioning files, so templates use
+# .Labels / .Values instead of $labels / $values.
+apiVersion: 1
+
+groups:
+  - orgId: 1
+    name: VPS and apps
+    folder: VPS
+    interval: 1m
+    rules:
+      - uid: vps-disk-full
+        title: VPS disk almost full
+        condition: B
+        for: 10m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Disk / on the VPS is {{ printf "%.0f" .Values.A.Value }} % full.'
+          description: >-
+            A full disk stops the databases and Loki. Check
+            `docker system df` and old images or volumes.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                100 * (1 - node_filesystem_avail_bytes{mountpoint="/"}
+                / node_filesystem_size_bytes{mountpoint="/"})
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [85] }
+
+      - uid: vps-memory-high
+        title: VPS memory high
+        condition: B
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The VPS uses {{ printf "%.0f" .Values.A.Value }} % of its memory.'
+          description: The host has no swap; processes are killed when memory runs out.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [90] }
+
+      - uid: vps-cpu-high
+        title: VPS CPU high
+        condition: B
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: 'The VPS CPU has been {{ printf "%.0f" .Values.A.Value }} % busy for 15 minutes.'
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: 100 * (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m])))
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [90] }
+
+      # Covers a crashed app or exporter: its metrics endpoint stops answering.
+      - uid: target-down
+        title: Metrics target down
+        condition: B
+        for: 5m
+        noDataState: NoData
+        execErrState: Error
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Prometheus cannot scrape {{ .Labels.job }} ({{ .Labels.app }} {{ .Labels.service }}).'
+          description: >-
+            The service is down or unreachable. Check `docker ps` and its logs
+            in Grafana.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: up
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: lt, params: [1] }
+
+      # Only with at least 10 requests in 10 minutes, so a single failed
+      # request at night does not alert.
+      - uid: app-error-rate
+        title: App 5xx error rate high
+        condition: B
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels:
+          severity: warning
+        annotations:
+          summary: '{{ printf "%.0f" .Values.A.Value }} % of {{ .Labels.app }} requests failed with 5xx in the last 10 minutes.'
+          description: Open the app's dashboard and its logs link to see which endpoint fails.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              expr: >-
+                100 * (
+                  sum by (app) (rate({__name__=~"http_server_requests_seconds_count|http_requests_total", uri!~"/actuator.*", status=~"5.."}[10m]))
+                  or sum by (app) (rate({__name__=~"http_server_requests_seconds_count|http_requests_total", uri!~"/actuator.*"}[10m])) * 0
+                )
+                / sum by (app) (rate({__name__=~"http_server_requests_seconds_count|http_requests_total", uri!~"/actuator.*"}[10m]))
+                and on (app)
+                sum by (app) (increase({__name__=~"http_server_requests_seconds_count|http_requests_total", uri!~"/actuator.*"}[10m])) >= 10
+          - refId: B
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [5] }

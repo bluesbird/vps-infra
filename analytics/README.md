@@ -24,6 +24,10 @@ the hash, never the IP. `UMAMI_SALT` is fixed, so a visitor stays the same
 across days and months. Browsers sending Do Not Track are not counted, and
 query strings are not recorded.
 
+Per visitor Umami stores the hash, country/region/city (looked up from the
+IP), browser, OS, device type, screen size and language; per page view the
+path, page title and referring site.
+
 Limits: a new IP address or browser counts as a new visitor, so DAU/MAU are
 slightly high and retention slightly low. Pixle's `pixle_session` cookie is
 deliberately not used: Umami always includes IP and browser in its visitor ID,
@@ -57,3 +61,16 @@ Open the website (Mnemo or Pixle) in Umami:
 | D7 retention | **Retention**: the *Day 7* column |
 
 Retention cohorts need at least 8 days of data before Day 7 shows a value.
+
+Umami's own terms on the Overview:
+
+| Term | Meaning |
+| --- | --- |
+| Visitors | Distinct visitors (by the hash above) in the selected range |
+| Visits | Sessions; a new visit starts after 30 minutes of inactivity |
+| Views | Page views |
+| Bounce rate | Visits with a single page view; says little for these single-page apps |
+| Visit duration | Average length of a visit |
+| Pages | Paths visited (`/`, `/about`) |
+| Sources | Where visitors came from: referring sites and channels (direct, search, social). Empty for direct visits |
+| Environment, Location | Browser, OS and device; country, region and city |

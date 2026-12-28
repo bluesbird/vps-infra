@@ -88,9 +88,11 @@ for url in \
   https://bluesbird.duckdns.org/de/datenschutz/ \
   https://bluesbird.duckdns.org/en/imprint/ \
   https://bluesbird.duckdns.org/de/impressum/ \
+  https://pixle-daily.com/ \
+  https://pixle-daily.com/api/health \
+  "https://pixle-daily.com/puzzles/${asset#/srv/pixle/puzzles/public/}" \
+  https://www.pixle-daily.com/ \
   https://pixle.duckdns.org/ \
-  https://pixle.duckdns.org/api/health \
-  "https://pixle.duckdns.org/puzzles/${asset#/srv/pixle/puzzles/public/}" \
   https://bluesbird-status.duckdns.org/; do
   curl --fail --silent --show-error --output /dev/null \
     --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 "$url"
@@ -157,7 +159,7 @@ done
 # Mnemo and Pixle websites.
 "${analytics[@]}" up -d --wait --wait-timeout 180
 python3 analytics/setup.py
-for url in https://mnemo-hub.duckdns.org/insights/script.js https://pixle.duckdns.org/insights/script.js; do
+for url in https://mnemo-hub.duckdns.org/insights/script.js https://pixle-daily.com/insights/script.js; do
   curl --fail --silent --show-error --output /dev/null \
     --retry 10 --retry-delay 2 --retry-all-errors --max-time 10 "$url"
 done

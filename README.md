@@ -2,7 +2,7 @@
 
 Configuration as code for a single Contabo VPS that hosts my projects
 [**Mnemo**](https://mnemo-hub.duckdns.org) (AI knowledge hub),
-[**Pixle**](https://pixle.duckdns.org) (daily photo-mosaic game) and the
+[**Pixle**](https://pixle-daily.com) (daily photo-mosaic game) and the
 [**Bluesbird**](https://bluesbird.duckdns.org) website. This repository runs everything *around* the apps: the
 HTTPS gateway, uptime checks, logs, metrics and alerting, and privacy-friendly
 usage analytics. Every push is validated and deployed by GitHub Actions.
@@ -108,9 +108,10 @@ python3 -m unittest discover -s tests
 | Route | Destination |
 | --- | --- |
 | `mnemo-hub.duckdns.org` | Mnemo UI on `deploy_proxy`, port 80 |
-| `pixle.duckdns.org/api/*` | Pixle API on host port 18000 |
-| `pixle.duckdns.org/puzzles/*` | `/srv/pixle/puzzles/public`, with `/puzzles/` stripped |
+| `pixle-daily.com/api/*` | Pixle API on host port 18000 |
+| `pixle-daily.com/puzzles/*` | `/srv/pixle/puzzles/public`, with `/puzzles/` stripped |
 | Other Pixle paths | Pixle frontend on host port 18080 |
+| `pixle.duckdns.org`, `www.pixle-daily.com` | Redirect to `pixle-daily.com` |
 | `/insights/script.js`, `/insights/api/send` on both app domains | Umami tracker |
 | `bluesbird.duckdns.org` | Static files in `/srv/bluesbird/website` |
 | `bluesbird-status.duckdns.org` | Uptime Kuma on `deploy_proxy`, port 3001 |

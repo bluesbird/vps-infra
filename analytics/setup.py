@@ -14,7 +14,7 @@ UMAMI = "http://127.0.0.1:3001"
 DEFAULT_PASSWORD = "umami"
 WEBSITES = [
     {"id": "800e37e3-af18-4a93-8271-b47a024e9542", "name": "Mnemo", "domain": "mnemo-hub.duckdns.org"},
-    {"id": "15f0f159-ba2d-4aa9-b374-d17e676df064", "name": "Pixle", "domain": "pixle.duckdns.org"},
+    {"id": "15f0f159-ba2d-4aa9-b374-d17e676df064", "name": "Pixle", "domain": "pixle-daily.com"},
 ]
 
 

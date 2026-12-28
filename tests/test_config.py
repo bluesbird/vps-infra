@@ -67,6 +67,12 @@ class GatewayConfigTests(unittest.TestCase):
         self.assertIn("proxy", kuma["networks"])
         self.assertIn("reverse_proxy uptime-kuma:3001", (ROOT / "Caddyfile").read_text())
 
+    def test_other_pixle_domains_redirect_to_pixle_daily(self):
+        caddyfile = (ROOT / "Caddyfile").read_text()
+        self.assertIn("\npixle-daily.com {", caddyfile)
+        self.assertIn("pixle.duckdns.org, www.pixle-daily.com {\n"
+                      "\tredir https://pixle-daily.com{uri} permanent\n}", caddyfile)
+
     def test_static_routes_are_configured(self):
         caddyfile = (ROOT / "Caddyfile").read_text()
         self.assertIn("bluesbird.duckdns.org {", caddyfile)

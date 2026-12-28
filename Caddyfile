@@ -26,7 +26,12 @@ bluesbird-status.duckdns.org {
 	reverse_proxy uptime-kuma:3001
 }
 
-pixle.duckdns.org {
+# Pixle's first address keeps working as a redirect.
+pixle.duckdns.org, www.pixle-daily.com {
+	redir https://pixle-daily.com{uri} permanent
+}
+
+pixle-daily.com {
 	encode zstd gzip
 	import umami
 
